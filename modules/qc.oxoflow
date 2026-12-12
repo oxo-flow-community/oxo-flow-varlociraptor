@@ -6,19 +6,22 @@
 #   samtools_idxstats -> qc::samtools_idxstats (samtools idxstats v9.15.0 wrapper)
 #   samtools_stats  -> qc::samtools_stats     (samtools stats v9.15.0 wrapper)
 #   multiqc         -> qc::multiqc            (multiqc v9.9.0 wrapper)
-#   somalier_find_sites -> qc::somalier_find_sites (somalier 0.3.2, v6.11.0)
+#   somalier_find_sites -> qc::somalier_find_sites (somalier 0.3.7, v6.11.0)
 #   somalier_extract    -> qc::somalier_extract    (v6.11.0)
 #   somalier_groups     -> qc::somalier_groups     (scripts/somalier_groups.py)
 #   somalier_relate     -> qc::somalier_relate     (v6.11.0)
 #   plot_putative_sample_swaps -> qc::plot_putative_sample_swaps
-#                         (scripts/plot_putative_sample_swaps.py; default
-#                          target — upstream get_final_output collects both
-#                          plots)
+#                         (scripts/plot_putative_sample_swaps.py; target when
+#                          sample_swaps_activate is on, upstream
+#                          get_final_output collects both plots only then)
 #
-# The somalier chain (v6.11.0 putative sample-swap detection) is ported with
-# the upstream shells verbatim; the report() caption/subcategory/labels
-# annotations on the plot outputs are upstream report-decoration machinery
-# the port has no counterpart for (see README Fidelity).
+# The somalier chain (v6.11.0 putative sample-swap detection, opt-in since
+# upstream v6.12.0) is gated on config.sample_swaps_activate and ported with
+# the upstream shells verbatim; upstream's default is off because the somalier
+# flow still reports a somalier-related failure. The report()
+# caption/subcategory/labels annotations on the plot outputs are upstream
+# report-decoration machinery the port has no counterpart for (see README
+# Fidelity).
 #
 # Upstream file names are kept byte-identical so MultiQC input resolution
 # matches: results/qc/fastqc/{sample}/lane1.fq1_fastqc.zip etc.
@@ -132,6 +135,7 @@ conda = "envs/multiqc.yaml"
 [[rules]]
 name = "somalier_find_sites"
 description = "Find germline population sites for somalier (somalier find-sites)"
+when = "config.sample_swaps_activate"
 input = ["resources/variation.noiupac.vcf.gz"]
 output = ["resources/somalier/sites.vcf.gz"]
 shell = """
@@ -149,6 +153,7 @@ conda = "envs/somalier.yaml"
 [[rules]]
 name = "somalier_extract"
 description = "Extract per-sample pileup data for somalier (somalier extract)"
+when = "config.sample_swaps_activate"
 input = [
     "results/recal/SRR702070.bam",
     "results/recal/SRR702070.bai",
@@ -172,6 +177,7 @@ conda = "envs/somalier.yaml"
 [[rules]]
 name = "somalier_groups"
 description = "Write the group -> samples mapping for somalier relate (scripts/somalier_groups.py)"
+when = "config.sample_swaps_activate"
 output = ["resources/somalier/groups.txt"]
 temporary = true
 shell = """
@@ -190,6 +196,7 @@ conda = "envs/pystats.yaml"
 [[rules]]
 name = "somalier_relate"
 description = "Relate samples (relatedness/concordance) with somalier relate"
+when = "config.sample_swaps_activate"
 input = [
     "results/somalier/data/SRR702070.somalier",
     "resources/somalier/sites.vcf.gz",
@@ -211,11 +218,13 @@ conda = "envs/somalier.yaml"
 
 # ---- upstream rule: plot_putative_sample_swaps (v6.11.0, script) ------------
 # Upstream script API: snakemake.params.samples -> the frame-encoded JSON
-# idiom. Default target (get_final_output collects both plots); upstream's
+# idiom. Default target only when sample_swaps_activate is on (v6.12.0:
+# upstream get_final_output collects both plots only in that case); upstream's
 # report() captions/categories are not ported (see module header).
 [[rules]]
 name = "plot_putative_sample_swaps"
 description = "Plot the putative sample-swap graph and heatmap (scripts/plot_putative_sample_swaps.py)"
+when = "config.sample_swaps_activate"
 input = ["results/somalier/all.pairs.tsv"]
 output = [
     "results/plots/all.putative_swaps.graph.html",

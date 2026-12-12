@@ -370,7 +370,8 @@ threads = 4
 conda = "envs/vep.yaml"
 
 # ---- upstream rule: filter_candidates_by_annotation (freebayes) ------------
-# Candidates filter "'MODERATE' in ANN['IMPACT']" (no aux files).
+# config.candidate_filter (upstream calling/candidates, no aux files); since
+# v6.12.0 the default keeps HIGH as well as MODERATE impact variants.
 [[rules]]
 name = "filter_candidates_by_annotation_freebayes"
 description = "Keep MODERATE/HIGH-impact freebayes candidates (vembrane filter)"
@@ -378,7 +379,7 @@ input = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.0.an
 output = ["results/candidate-calls/freebayes/filtered/SRR702070_group/SRR702070_group.0.bcf"]
 shell = """
 (bcftools norm -Ou --do-not-normalize --multiallelics -any {input} | \
- vembrane filter "'MODERATE' in ANN['IMPACT']" | bcftools sort -Ob > {output}) 2> {log}
+ vembrane filter "{config.candidate_filter}" | bcftools sort -Ob > {output}) 2> {log}
 """
 log = "logs/filter-calls/annotation/freebayes/SRR702070_group/SRR702070_group.0.log"
 
@@ -393,7 +394,7 @@ input = ["results/candidate-calls/delly/SRR702070_group/SRR702070_group.0.annota
 output = ["results/candidate-calls/delly/filtered/SRR702070_group/SRR702070_group.0.bcf"]
 shell = """
 (bcftools norm -Ou --do-not-normalize --multiallelics -any {input} | \
- vembrane filter "'MODERATE' in ANN['IMPACT']" | bcftools sort -Ob > {output}) 2> {log}
+ vembrane filter "{config.candidate_filter}" | bcftools sort -Ob > {output}) 2> {log}
 """
 log = "logs/filter-calls/annotation/delly/SRR702070_group/SRR702070_group.0.log"
 

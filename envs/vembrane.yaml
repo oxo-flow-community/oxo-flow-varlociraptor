@@ -1,9 +1,10 @@
-# vembrane — pinned to the upstream envs/vembrane.yaml (v6.11.4:
-# vembrane 2.6.1, with parquet table output support).
+# vembrane — pinned to the upstream envs/vembrane.yaml (v6.13.1: vembrane
+# 2.6, the unpinned patch line pulling in bug fixes, with parquet table
+# output support).
 name: vembrane
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - bioconda::vembrane=2.6.1
+  - bioconda::vembrane=2.6
   - bioconda::bcftools=1.22
