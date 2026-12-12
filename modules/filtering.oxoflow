@@ -22,6 +22,9 @@
 #   * The event wildcard is frozen to "some_id" (the only event defined in the
 #     upstream default config), and vartype is frozen to the 8 upstream values.
 #   * control_fdr fdr 0.05, mode local-smart, no --smart-retain-artifacts.
+#     Events and the optional artifact events come from config.fdr_events /
+#     config.fdr_as_artifact (upstream v6.13.0 dropped `present` from the
+#     default event list and added the optional --as-artifact switch).
 #   * get_annotation_filter_aux_files resolves config/super_interesting_genes.tsv
 #     relative to the workflow root, exactly as upstream.
 #   * filter_by_annotation consumes the selected annotated callset via
@@ -88,15 +91,18 @@ conda = "envs/bcftools.yaml"
 
 # ---- upstream rule: control_fdr (one rule per vartype) ----------------------
 # varlociraptor filter-calls control-fdr --mode local-smart --fdr 0.05
-# with events "present somatic_tumor_high somatic_tumor_medium".
+# with the configured events (default: somatic_tumor_high somatic_tumor_medium,
+# `present` was dropped in v6.13.0) and optional --as-artifact events.
 [[rules]]
 name = "control_fdr_SNV"
 description = "FDR control for SNVs (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.SNV.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var SNV \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var SNV \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.SNV.variants.log"
 
@@ -109,8 +115,10 @@ description = "FDR control for insertions (varlociraptor control-fdr, local-smar
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INS.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var INS \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var INS \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.INS.variants.log"
 
@@ -123,8 +131,10 @@ description = "FDR control for deletions (varlociraptor control-fdr, local-smart
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DEL.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var DEL \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var DEL \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.DEL.variants.log"
 
@@ -137,8 +147,10 @@ description = "FDR control for MNVs (varlociraptor control-fdr, local-smart, fdr
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.MNV.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var MNV \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var MNV \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.MNV.variants.log"
 
@@ -151,8 +163,10 @@ description = "FDR control for breakends (varlociraptor control-fdr, local-smart
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.BND.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var BND \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var BND \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.BND.variants.log"
 
@@ -165,8 +179,10 @@ description = "FDR control for inversions (varlociraptor control-fdr, local-smar
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INV.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var INV \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var INV \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.INV.variants.log"
 
@@ -179,8 +195,10 @@ description = "FDR control for duplications (varlociraptor control-fdr, local-sm
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DUP.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var DUP \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var DUP \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.DUP.variants.log"
 
@@ -193,8 +211,10 @@ description = "FDR control for repeat expansions (varlociraptor control-fdr, loc
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.REP.variants.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var REP \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var REP \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/SRR702070_group/some_id/SRR702070_group.REP.variants.log"
 
@@ -398,8 +418,10 @@ when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusion
 input = ["results/final-calls/{group}/{group}.fusions.annotated.bcf"]
 output = ["results/calls/fdr-controlled/{group}/some_id/{group}.BND.fusions.bcf"]
 shell = """
-varlociraptor filter-calls control-fdr {input} --mode local-smart --var BND \
-  --events present somatic_tumor_high somatic_tumor_medium --fdr 0.05 > {output} 2> {log}
+as_artifact=""
+if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
+varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var BND \
+  --events {config.fdr_events} --fdr 0.05 > {output} 2> {log}
 """
 log = "logs/control-fdr/{group}/some_id/{group}.BND.fusions.log"
 

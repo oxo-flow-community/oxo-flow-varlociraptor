@@ -1,7 +1,10 @@
 # Python stats stack — pinned to the upstream envs/pystats.yaml at
 # v6.11.4 (upstream added polars, networkx and pyarrow for the somalier
 # sample-swap plot and the parquet call tables; the duplicate second
-# `pyarrow` pin of the upstream file is deduplicated to one entry).
+# `pyarrow` pin of the upstream file is deduplicated to one entry). Upstream
+# v6.13.0 later added vegafusion + vl-convert-python for the ganon taxonomic
+# profiling plot; that branch is deferred (see metadata.json excluded), so
+# those two dependencies are intentionally absent.
 name: pystats
 channels:
   - conda-forge

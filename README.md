@@ -9,7 +9,7 @@
 [![CI](https://github.com/oxo-flow-community/oxo-flow-varlociraptor/actions/workflows/ci.yml/badge.svg)](https://github.com/oxo-flow-community/oxo-flow-varlociraptor/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-> ⇄ Official port of [`snakemake-workflows/dna-seq-varlociraptor`](https://github.com/snakemake-workflows/dna-seq-varlociraptor) @ `v6.11.4` — same tools, same versions, same commands. Part of the [oxo-flow-community catalog](https://oxo-flow-community.github.io/).
+> ⇄ Official port of [`snakemake-workflows/dna-seq-varlociraptor`](https://github.com/snakemake-workflows/dna-seq-varlociraptor) @ `v6.13.1` — same tools, same commands; the port follows upstream's v6.13.1 pins (Varlociraptor 8.13.1, somalier 0.3.7, vembrane 2.6). Part of the [oxo-flow-community catalog](https://oxo-flow-community.github.io/).
 
 Align paired-end short reads against the 1000 Genomes human pangenome with vg
 giraffe, call candidate small and structural variants with freebayes and
@@ -121,9 +121,8 @@ keys instead of separate modules: `umi_read` (UMI-annotated dedup via
 umi_tools + picard `--BARCODE_TAG BX`) and `datatype = "rna"` (GATK
 SplitNCigarReads + split-BAM-sourced BQSR).
 `oxo-flow validate` counts every rule unconditionally: 189 rules / 371
-dependencies (93 rules execute on the default path alone, including the
-v6.11.0 somalier sample-swap chain; the executor skips the 96 gated rules at
-run time when their key is `false`).
+dependencies (88 rules execute on the default path alone; the executor skips
+the 101 gated rules at run time when their key is `false`).
 
 ### Configuration
 
@@ -138,6 +137,7 @@ run time when their key is `false`).
 | `bwa_align_activate` | linear-reference branch of `mapping.smk` | `false` | `map_reads_bwa` + `bwa_index` (the default path aligns with vg giraffe) |
 | `mutational_burden_activate` / `mutational_burden_events` | `mutational_burden/*` | `false` / `somatic_tumor_low,somatic_tumor_medium,somatic_tumor_high` | covered-coding-sites count + burden curve/hist (events comma-joined) |
 | `mutational_signatures_activate` | `mutational_signatures` section | `false` | COSMIC v3.4 signature fitting + plots |
+| `sample_swaps_activate` | `sample_swaps/activate` (v6.12.0) | `false` | somalier putative sample-swap chain (`qc::somalier_*` + the swap graph/heatmap plots); opt-in like upstream, which still reports a somalier-related failure (fix pending upstream) |
 | `benchmarking_activate` | `benchmarking.smk` | `false` | CHM1/CHM13 benchmark flow (EBI alignment + CHM-eval kit downloads; the chm sample group vertical slice is not ported) |
 | `plugins_activate` / `cadd_build` / `cadd_version` / `cadd_variant_type` | `plugins.smk` / `wildcards` | `false` / `GRCh38` / `v1.7` / `snv` | CADD score download for VEP |
 | `fusion_activate` | `fusion_calling.smk` (star_arriba meta wrapper) | `false` | STAR + Arriba fusion candidate calling; with a group whose `calling` metadata includes `fusions`, the candidates continue into the varlociraptor calling flow (`calling::*_arriba`, gated on the metadata) and through the fusions FDR-control chain (`filtering::*_fusions`, BND-only, same gate), then out through the fusions vembrane table (`table::vembrane_table_fusions`), the arriba-joined table (`report::process_fusion_call_tables`) and the datavzrd fusion-call report (`report::datavzrd_fusion_calls`) |
@@ -145,7 +145,9 @@ run time when their key is `false`).
 | `consensus_activate` | `calc_consensus_reads/activate` | `false` | fragment-consensus read collapse + re-mapping to the bwa reference (8 rules); combine with `bwa_align_activate`, `markduplicates_extra = "--TAG_DUPLICATE_SET_MEMBERS true"` and `freebayes_min_alternate_count = 1` |
 | `dgidb_activate` / `annotation_selection` | `annotations/dgidb` / `get_final_selected_annotation` | `false` / `db_annotated` | DGIdb annotation of the final calls; set `annotation_selection = "dgidb_annotated"` together with `dgidb_activate` |
 | `freebayes_min_alternate_count` | `params/freebayes` | `2` | upstream: `1` when consensus reads are on |
+| `candidate_filter` | `calling/candidates` | `ANN['IMPACT'] in ['MODERATE', 'HIGH']` | vembrane expression selecting candidates for Varlociraptor; since v6.12.0 (upstream #490) the default keeps HIGH as well as MODERATE impact variants |
 | `freebayes_use_best_n_alleles` | `params/freebayes/use_best_n_alleles` | `""` | upstream (v6.11.0) optional allele cap `--use-best-n-alleles N`; empty = upstream unset = freebayes all-alleles default |
+| `fdr_events` / `fdr_as_artifact` | `calling/fdr-control/events/some_id/{varlociraptor,as_artifact}` | `somatic_tumor_high somatic_tumor_medium` / `""` | space-separated varlociraptor events for FDR control; v6.13.0 dropped `present` from the default list and added the optional `--as-artifact` flag (setting `fdr_as_artifact = "present"` splices it into all nine `control_fdr` rules) |
 | `calling_atomize` | `calling/atomize` | `false` | upstream (v6.11.1) freebayes atomization: `freebayes_atomize`/`freebayes_atomize_sort` (bcftools norm --atomize + sort), the atomized scatter input and `--atomic-candidate-variants` on the freebayes preprocess (exclusive when-gated twins) |
 | `markduplicates_extra` | `params/picard/MarkDuplicates` + `get_markduplicates_extra` | `""` | extra MarkDuplicates args; upstream adds `--TAG_DUPLICATE_SET_MEMBERS true` when consensus reads are on |
 | `umi_read` | `config/samples.tsv` `umi_read` column | `""` | UMI-containing reads: the sorted BAM is passed through `umi_tools group` (`mapping::annotate_umis`) and MarkDuplicates consumes the annotated BAM with `--BARCODE_TAG BX` (`mapping::mark_duplicates_umi`); empty (default) mirrors an empty upstream samples.tsv column = UMI flow off |
@@ -156,11 +158,13 @@ Per-group calling mode: the upstream `config/samples.tsv` `calling` column (vari
 
 The remaining upstream parameters of the ported path are pinned to the
 upstream default values (see `config/scenario.yaml` and the module files):
-event id `some_id` (variants + fusions types, events present /
+event id `some_id` (variants + fusions types, events
 somatic_tumor_high / somatic_tumor_medium, FDR threshold 0.05, mode
 `local-smart`), VEP cache/plugins directories `resources/vep/{cache,plugins}`,
 REVEL score file `resources/revel_scores.tsv.gz`, dbSNFP
-`resources/variation.vcf.gz`, and the datavzrd report templates.
+`resources/variation.vcf.gz`, and the datavzrd report templates. The default
+FDR event list no longer includes `present` (upstream v6.13.0), and no
+`--as-artifact` flag is passed unless `fdr_as_artifact` is set.
 
 ### Gated branch modules
 
@@ -169,12 +173,13 @@ each gated by `when = "config.<key>_activate"` (default `false`, so the
 default path is unchanged). Each module header documents its rule map,
 frozen wildcards, deviations, and excluded upstream rules:
 
-Two further upstream gates are ported inside the default-path modules
-(`regions.oxoflow`, `candidate_calling.oxoflow`, `calling.oxoflow`): the
-config-level `target_regions` (restrict per-group regions and offtarget-filter
-the fixed candidates pre-scatter) and the per-group `calling` metadata
-(fusions continuation). Both default to off / `variants`, keeping the default
-plan identical.
+Three further upstream gates are ported inside the default-path modules
+(`regions.oxoflow`, `candidate_calling.oxoflow`, `calling.oxoflow`,
+`qc.oxoflow`): the config-level `target_regions` (restrict per-group regions
+and offtarget-filter the fixed candidates pre-scatter), the per-group
+`calling` metadata (fusions continuation), and `sample_swaps_activate` (the
+somalier swap chain, off by default like upstream). All default to off /
+`variants`, keeping the default plan unchanged.
 
 | module | upstream rules | notes |
 |---|---|---|
@@ -192,7 +197,13 @@ plan identical.
 
 ## Source
 
-Upstream: **[snakemake-workflows/dna-seq-varlociraptor](https://github.com/snakemake-workflows/dna-seq-varlociraptor)** @ `v6.11.4` (commit `ed905978c61079b7abc024311ad63d884fa1ca36`), MIT license. Created 2026-08-15, updated 2026-11-20; this workflow may lag behind upstream releases. See [NOTICE.md](NOTICE.md) for attribution.
+Upstream: **[snakemake-workflows/dna-seq-varlociraptor](https://github.com/snakemake-workflows/dna-seq-varlociraptor)** @ `v6.13.1` (commit `42164f27228d23c8abfbce0d64c784666e82e385`), MIT license. Created 2026-08-15, updated 2026-12-12; this workflow may lag behind upstream releases. See [NOTICE.md](NOTICE.md) for attribution.
+
+The v6.13.1 refresh was verified with oxo-flow 0.35.0 (`validate`, `lint`,
+`dry-run` and the focused candidate-filter/FDR checks in `test/run.sh`). The
+last live bench run predates this refresh, so this README makes no live-parity
+claim for the new pin; ganon taxonomic profiling and the Snakemake `pipe()`
+trimming outputs are deferred (see Fidelity).
 
 ## Fidelity
 
@@ -206,9 +217,12 @@ deliberate deviations:
 | scenario rendered at run time from `config/scenario.yaml` (yte template) | pre-rendered `resources/scenarios/SRR702070_group.yaml` for the default sample group; the template is kept verbatim at `config/scenario.yaml` | one scenario (purity 1.0) in the default path |
 | `download_vep_plugins.py` with a hard-coded Ensembl variation FTP list and fallback | the `--release`/`--output`/`--log` argv variant of the same wrapper port | one release (111), one output dir; the FTP fallback list was dropped as dead code in the default path |
 | wrapper-utils based rules (calls, tables, report) | plain `python scripts/*.py` argv ports of the same wrappers | wrapper-utils is a Snakemake runtime; the ported scripts keep the wrapper logic verbatim |
-| `filter_odds` | not ported | not reachable in the default path (`filter: present` only); the population/burden branches consume `gather_annotated_calls` instead (ported in `population.oxoflow`) |
+| `filter_odds` | not ported | not reachable in the default path (mode local-smart selects the annotation-filtered `filtered_ann` callset via `get_control_fdr_input`); the population/burden branches consume `gather_annotated_calls` instead (ported in `population.oxoflow`) |
 | template oncoprint views (`gene_oncoprint` / `variant_oncoprints` datasets) | empty (upstream defaults with a single group) | `prepare_oncoprint` itself runs and feeds the label-sorting table, exactly like upstream |
-| vembrane filter/table expressions evaluated from Python at run time | precomputed literal expression/header (34 columns) | same semantics, evaluated once |
+| vembrane filter expressions evaluated from Python at run time | precomputed literal expressions (`config.candidate_filter` for candidates, the 34-column table header/expression) | same semantics, evaluated once; the candidate expression is configurable with the upstream default |
+| `calling/candidates: "'MODERATE' in ANN['IMPACT']"` (v6.11.4) | `config.candidate_filter = "ANN['IMPACT'] in ['MODERATE', 'HIGH']"` (upstream #490) spliced into both candidate filter rules | upstream v6.12.0 keeps HIGH impact variants as candidates; `test/run.sh` asserts both expanded commands and runs the expression on the upstream fixture when vembrane is available |
+| `control-fdr --events present somatic_tumor_high somatic_tumor_medium` and no artifact flag (v6.11.4) | `--events {config.fdr_events}` (default `somatic_tumor_high somatic_tumor_medium`) plus optional `--as-artifact {config.fdr_as_artifact}` (default empty) | upstream v6.13.0 (varlociraptor 8.13) dropped `present` from the default events and added `as_artifact`; the port exposes both as config keys with upstream defaults, and the fusions BND rule uses the same flags |
+| DECIPHER linkout on `row.gene`, no ProtVar, oncoprint parquet `position` inferred as float | upstream v6.12.0 linkout fixes adopted: DECIPHER on `row.symbol`, hidden `symbol` add-column, ProtVar linkout (missense/stop-gained, GRCh37/38 SNVs), `position` cast to `Int64` in `scripts/oncoprint.py` | without the Int64 cast the group-annotation concat turns positions into floats (e.g. 7675088.0) and breaks the genomic linkouts |
 | upstream `config/units.tsv` absolute `/projects/...` read paths | `config.reads_dir` + sample group fixture paths | portability |
 | Snakemake `temp()` outputs | `temporary = true` | engine equivalent |
 | per-rule conda environments | one env per tool pin set (`envs/`) | same packages, same pins, consolidated |
@@ -233,10 +247,12 @@ deliberate deviations:
 | `calling/atomize` + `params/freebayes/use_best_n_alleles` switches (Python params) | `config.calling_atomize` + `config.freebayes_use_best_n_alleles` (empty = unset) with exclusive `when`-gated twin rules | upstream picks the atomized candidate input and the preprocess extra `--atomic-candidate-variants` in Python (`get_fixed_candidate_calls`, `get_varlociraptor_params`); the port models the two exclusive branches as twin rules on the same outputs (atomize chain `candidate_calling::freebayes_atomize` → `freebayes_atomize_sort` (temporary file) → `scatter_candidates_freebayes_atomized` + `calling::varlociraptor_preprocess_freebayes_atomized`), default off — with the flag empty/off the plan is rule-identical to v6.10.0 (the `freebayes` rule just splices an empty string where the upstream format string splices `get_freebayes_use_best_n_alleles()`) |
 | vembrane `{fmt,tsv|parquet}` wildcard + `vembrane table --output-fmt {fmt} ... --output {output}` (v6.11.0) | frozen to the `parquet` instance (`--output-fmt parquet`); the tsv/csv instance (`tables/activate`) stays unported like that switch | the parquet table is the only one consumed on the default path (datavzrd chain); both the variant and the fusions table rules, `process_call_tables`, `prepare_oncoprint` (gene/variant oncoprints + `color-domains.json`), the fusion join and the datavzrd variables files follow the parquet end-to-end; the v6.11.0 MAX_AF rename (`gnomad genome af`→`max population frequency`, `ANN['MAX_AF']`) is adopted in the 34-column header/expression; the user-annotation pass-through and SWISSPROT `sort_order` additions are default-config no-ops (`[EXON]` already position-fixed) |
 | `prepare_oncoprint` `min_recurrence` chi2 filter + shared color domains (`report/label_dependency/min_recurrence`, default config 5) | `--min-recurrence 5` argument, `--color-domains` output, `scripts/oncoprint.py` adopts the filtered-feature/`p-value dependency` index handling | the code lookup default is 1, the upstream default config sets 5 — frozen with a comment; `color-domains.json` is a declared input of `datavzrd_variants_calls` as upstream |
-| somalier sample-swap detection chain (`somalier find-sites`/`extract`/`groups`/`relate`/`plot`, v6.11.0, default targets via `get_final_output`) | `qc::somalier_*` + `qc::plot_putative_sample_swaps` (plots `target = true`) | shells verbatim; the script-API rules (samples sheet params) become argv ports with the frame-encoded JSON idiom; upstream `report()` category/subcategory/caption/labels annotations are report-decoration machinery the port has no counterpart for — plots ship as plain HTML (the `.rst` captions are not ported); env `envs/somalier.yaml` (somalier 0.3.2) added, the orphaned upstream `envs/kmc.yaml` deletion adopted |
+| somalier sample-swap detection chain (`somalier find-sites`/`extract`/`groups`/`relate`/`plot`, v6.11.0; opt-in from v6.12.0) | `qc::somalier_*` + `qc::plot_putative_sample_swaps`, gated on `config.sample_swaps_activate` (default `false`); the plot rule is a target only when the gate is on | shells verbatim; the script-API rules (samples sheet params) become argv ports with the frame-encoded JSON idiom; upstream `report()` category/subcategory/caption/labels annotations are report-decoration machinery the port has no counterpart for — plots ship as plain HTML (the `.rst` captions are not ported); env `envs/somalier.yaml` (somalier 0.3.7) updated, the orphaned upstream `envs/kmc.yaml` deletion adopted; upstream keeps the feature off because the somalier flow still reports a somalier-related failure |
+| `workflow/envs/vembrane.yaml`: `- vembrane =2.6` (unpinned patch line, upstream #487) | `envs/vembrane.yaml`: `- bioconda::vembrane=2.6` | the unpinned patch line is intentional upstream and pulls the vembrane bug fixes; no deviation |
+| `workflow/rules/taxonomic_profiling.smk` + `envs/ganon.yaml` + ganon plot/postprocess scripts + `taxonomic_profiling` config/schema (v6.13.0) | not ported | optional, sizeable branch; deferred. The same upstream commit changed the gated trimming rules from `temp()` to `pipe()` outputs and added vegafusion/vl-convert-python to `envs/pystats.yaml` for the ganon plot; oxo-flow has no Snakemake `pipe()` output equivalent (its `pipe = true` stages remote inputs), so the port's fastp rules keep regular outputs and the pystats additions ride with the deferred ganon plot |
 | `mapping.smk` quote fix, `Snakefile` `min_version` bump (Snakemake 9.25.2), `CHANGELOG.md`, `.test/` configs, `workflow/config.yaml` plugins `sort:` list (binned max vaf/impact/revel) | not ported | cosmetic; engine N/A (oxo-flow has no Snakemake min_version); changelog not a runtime artifact; test configs are upstream harness fixtures; the plugins `sort:` list has no consumer in any upstream rule at the tag (decline, recorded here — flagged for the reviewer) |
 | `workflow/rules/vega.smk` `rule vg2svg` (`shell: "vl2svg {input} {output} 2> {log}"`, conda `../envs/vega.yaml` = `- vega-lite-cli =5.16`) | not ported | dead binding rule at the tag: no rule, config entry or report template in the whole tree requests a `{prefix}.svg`/`{prefix}.vl.json` (whole-tree grep at the tag — only vega.smk itself names those files), so the rule has no plan edge; the datavzrd label-sorting table is fed directly by the `prepare_oncoprint` outputs (`gene-oncoprint.parquet`, `label_sortings/`, `color-domains.json`, cf. the `prepare_oncoprint` row above); the vega-lite binding that does ride into the port is re-pinned in `envs/varlociraptor.yaml`, next row |
-| `workflow/envs/varlociraptor.yaml`: `- varlociraptor =8.12.0`, `- vega-lite-cli =5.16`, `- bcftools =1.21` | `envs/varlociraptor.yaml`: same tool set with the vega-lite binding re-pinned to `- conda-forge::vega-lite-cli=6.4.3` | `5.16` is no longer on the channels (live `PackagesNotFoundError` on env setup, recorded in the env header comment); `6.4.3` is the remaining conda-forge build of the same binding as it co-ships with the varlociraptor CLI upstream; the varlociraptor/bcftools pins are unchanged |
+| `workflow/envs/varlociraptor.yaml`: `- varlociraptor =8.13.1`, `- vega-lite-cli =5.16`, `- bcftools =1.21` | `envs/varlociraptor.yaml`: same tool set with the vega-lite binding re-pinned to `- conda-forge::vega-lite-cli=6.4.3` | `5.16` is no longer on the channels (live `PackagesNotFoundError` on env setup, recorded in the env header comment); `6.4.3` is the remaining conda-forge build of the same binding as it co-ships with the varlociraptor CLI upstream; the varlociraptor pin follows upstream 8.13.1 and bcftools is unchanged |
 | datavzrd report environment: wrapper `v9.18.1/utils/datavzrd` `environment.yaml`: `- datavzrd =2.74.0`, `- yte`, `- numpy`, `- pandas`, `- polars` | `envs/datavzrd.yaml`: `- conda-forge::datavzrd=2.71.0` plus the yte/numpy/polars set (`python=3.12`); the three `datavzrd_*` report rules keep the wrapper CLI semantics via `scripts/datavzrd.py` | datavzrd is a conda-forge package (the bioconda prefix never had it) and the wrapper-era pin recorded in the env header comment (`2.70.0`) is gone from the channel (live `PackagesNotFoundError`), so the env pins the resolvable conda-forge build; the referenced wrapper tag pins `2.74.0` — recorded here because the general per-rule-conda row above claims "same packages, same pins" verbatim |
 
 ## Test
@@ -245,16 +261,23 @@ deliberate deviations:
 bash test/run.sh
 ```
 
-Runs `oxo-flow validate`, `oxo-flow lint`, a `dry-run` smoke check (which
-also asserts the five v6.11.0 somalier sample-swap rules on the default
-plan), a debug scan for unexpanded wildcards and six dry-run branch checks
-that flip the gated config keys into a temporary copy of `main.oxoflow`
-(ribodetector-style exclusive-gate sanity for the `umi_read`,
-`datatype = "rna"`, `testcase_activate`/`testcase_locus` and
-`calling_atomize` branches, plus the fusions-continuation
-`calling` metadata gate — which also asserts the fusions table/joined-table/
-datavzrd fusion-report rules join the plan); CI runs the same script on
-every push.
+Runs `oxo-flow validate`, `oxo-flow lint`, a `dry-run` smoke check, a debug
+scan for unexpanded wildcards, and focused config checks: the default
+candidate filter must keep MODERATE+HIGH (both expanded commands), the default
+FDR events must be `somatic_tumor_high somatic_tumor_medium` with no
+`present`/`--as-artifact`, and setting `fdr_as_artifact = "present"` must
+splice the flag into all eight default-path `control_fdr` rules. Six dry-run
+branch checks flip gated config keys into a temporary copy of `main.oxoflow`
+(ribodetector-style exclusive-gate sanity for the `umi_read`, `datatype =
+"rna"`, `testcase_activate`/`testcase_locus` and `calling_atomize` branches,
+plus the fusions-continuation `calling` metadata gate and the sample-swap
+gate: the somalier chain is off in the default plan and all five rules
+schedule when `sample_swaps_activate = true`; the fusions check also asserts
+the fusions table/joined-table/datavzrd fusion-report rules join the plan).
+When vembrane is on PATH, `test/check_candidate_filter.py` runs the configured
+expression on the upstream high/moderate/low fixture and asserts HIGH and
+MODERATE records survive; otherwise it reports a skip. CI runs the same
+script on every push.
 
 ## License
 

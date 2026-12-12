@@ -325,7 +325,12 @@ def main():
         for group in groups:
             if group in matrix.columns:
                 variant_values.update(matrix[group].dropna().unique())
-        attach_group_annotation(matrix, group_annotation).to_parquet(
+        matrix = attach_group_annotation(matrix, group_annotation)
+        # the group annotation rows have no position, so concatenating them
+        # turns the column into floats (e.g. 7675088.0), which breaks the
+        # linkouts
+        matrix["position"] = matrix["position"].astype("Int64")
+        matrix.to_parquet(
             Path(args.variants_dir) / f"{gene}.parquet", index=False
         )
     write_color_domains(gene_oncoprint_df, variant_values)

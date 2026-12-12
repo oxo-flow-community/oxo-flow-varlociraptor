@@ -1,13 +1,13 @@
 # oxo-flow-varlociraptor
 #
 # Small and structural variant calling with Varlociraptor.
-# oxo-flow port of snakemake-workflows/dna-seq-varlociraptor v6.11.4
+# oxo-flow port of snakemake-workflows/dna-seq-varlociraptor v6.13.1
 # (https://github.com/snakemake-workflows/dna-seq-varlociraptor, MIT).
 #
 # Scope: the default-parameter execution path for one tumor sample group
 # ("SRR702070_group", sample "SRR702070") — pangenome (vg giraffe) mapping,
 # freebayes + delly candidate calling, Varlociraptor calling with scenario
-# "some_id" (present + somatic_tumor_high + somatic_tumor_medium events),
+# "some_id" (somatic_tumor_high + somatic_tumor_medium events),
 # FDR control over 8 variant types, VEP annotation, and the datavzrd report.
 # Rule-level fidelity notes (upstream rule -> ported rule) live in the module
 # files; deviations are summarized in README.md and metadata.json.
@@ -18,7 +18,7 @@
 
 [workflow]
 name = "oxo-flow-varlociraptor"
-description = "Small and structural variant calling with Varlociraptor (port of snakemake-workflows/dna-seq-varlociraptor v6.11.4)"
+description = "Small and structural variant calling with Varlociraptor (port of snakemake-workflows/dna-seq-varlociraptor v6.13.1)"
 [config]
 # Path to the raw paired-end FASTQs of the single sample (upstream
 # config/units.tsv points at absolute /projects/... paths; the port reads
@@ -76,6 +76,12 @@ mutational_burden_events = "somatic_tumor_low,somatic_tumor_medium,somatic_tumor
 # default events = [some_id], samples = [tumor], frozen in the module).
 mutational_signatures_activate = false
 
+# upstream config: sample_swaps/activate (v6.12.0) — somalier putative
+# sample-swap detection (somalier find-sites/extract/groups/relate + the
+# swap graph/heatmap plots). Off by default like upstream, which still
+# reports a somalier-related failure; the chain is opt-in.
+sample_swaps_activate = false
+
 # upstream config: benchmarking (Snakefile rule benchmark / benchmarking.smk;
 # the full CHM-eval flow is ported, except the chm sample group vertical
 # slice (see module header)).
@@ -109,6 +115,21 @@ dgidb_activate = false
 # the default), "dgidb_annotated" when dgidb is activated, or "vep_annotated"
 # when annotations/vcfs is deactivated.
 annotation_selection = "db_annotated"
+
+# upstream config: calling/candidates — vembrane expression selecting the
+# candidate variants that reach varlociraptor. Since v6.12.0 (upstream #490)
+# the default keeps HIGH as well as MODERATE impact variants; the expression
+# is quoted as one shell argument by the two candidate filter rules.
+candidate_filter = "ANN['IMPACT'] in ['MODERATE', 'HIGH']"
+
+# upstream config: calling/fdr-control/events/some_id (varlociraptor event
+# names used for FDR control, space-separated) and the optional as_artifact
+# list (v6.13.0, space-separated; empty = upstream commented-out default).
+# v6.13.0 dropped `present` from the default events, so FDR now aggregates
+# somatic_tumor_high + somatic_tumor_medium; setting fdr_as_artifact, e.g. to
+# "present", splices `--as-artifact present` into every control-fdr call.
+fdr_events = "somatic_tumor_high somatic_tumor_medium"
+fdr_as_artifact = ""
 
 # upstream config: params/freebayes — the min-alternate-count for candidate
 # calling (2, or 1 when calc_consensus_reads is active).

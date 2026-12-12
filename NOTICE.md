@@ -3,7 +3,7 @@ Copyright (c) 2026 oxo-flow-community
 
 This pipeline is a port of snakemake-workflows/dna-seq-varlociraptor
 (https://github.com/snakemake-workflows/dna-seq-varlociraptor), version
-6.11.4 (commit ed905978c61079b7abc024311ad63d884fa1ca36), authored by the
+6.13.1 (commit 42164f27228d23c8abfbce0d64c784666e82e385), authored by the
 dna-seq-varlociraptor workflow developers (Felix Mölder, Johannes Köster,
 and contributors).
 
@@ -40,6 +40,8 @@ the originals as the engine allows):
   workflow/resources/datavzrd/* at the ported commit
 - resources/scenarios/SRR702070_group.yaml — scenario rendered from
   config/scenario.yaml for the default sample group (purity 1.0)
+- test/data/candidate-filter.vcf — verbatim copy of the upstream
+  .test/config-default-candidate-filter/calls.vcf fixture (MIT)
 - test/fixtures/raw/*.fastq.gz — synthetic minimal FASTQs (not from
   upstream; generated for this port so the default config dry-runs cleanly)
 

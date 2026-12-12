@@ -21,7 +21,43 @@ echo "==> dry-run with default config"
 grep -qE "would (execute|run)" /tmp/oxo-dryrun-$$.txt
 
 echo "==> debug: expanded commands contain no literal {wildcards} ({log} stays literal)"
-"$OXO" debug main.oxoflow 2>&1 | grep -E '\{(config\.|sample\}|group\}|input\[|output\[|threads\}|memory\})' && { echo "unexpanded wildcards in debug output"; exit 1; } || true
+"$OXO" debug main.oxoflow > /tmp/oxo-debug-$$.txt 2>&1
+if grep -qE '\{(config\.|sample\}|group\}|input\[|output\[|threads\}|memory\})' /tmp/oxo-debug-$$.txt; then
+    echo "unexpanded wildcards in debug output"
+    exit 1
+fi
+echo "  no unexpanded wildcards"
+
+echo "==> default filter/FDR config (upstream v6.13.0)"
+# Upstream #490: the default candidate filter keeps HIGH as well as MODERATE.
+# Both caller filters must expand to the configured vembrane expression.
+[ "$(grep -cF "vembrane filter \"ANN['IMPACT'] in ['MODERATE', 'HIGH']\"" /tmp/oxo-debug-$$.txt)" -eq 2 ] \
+    || { echo "default candidate filter does not keep HIGH impact variants"; exit 1; }
+# Upstream v6.13.0 dropped `present` from the default FDR events and added the
+# optional --as-artifact switch; the default plan must carry neither.
+[ "$(grep -cF -- "--events somatic_tumor_high somatic_tumor_medium --fdr 0.05" /tmp/oxo-debug-$$.txt)" -eq 8 ] \
+    || { echo "default FDR events are not somatic_tumor_high somatic_tumor_medium"; exit 1; }
+if grep -qE -- "--events [^ ]*present" /tmp/oxo-debug-$$.txt; then
+    echo "default FDR events still include present"; exit 1
+fi
+if grep -qE 'as_artifact="--as-artifact [^" ]+' /tmp/oxo-debug-$$.txt; then
+    echo "default FDR controls unexpectedly pass --as-artifact"; exit 1
+fi
+echo "  candidate filter keeps MODERATE+HIGH; FDR events high+medium, no present"
+
+echo "==> as_artifact branch: fdr_as_artifact = \"present\" splices the flag"
+# Upstream calling/fdr-control/events/some_id/as_artifact (v6.13.0): when the
+# optional list is set, every control-fdr call receives --as-artifact.
+sed -e 's/^fdr_as_artifact = ""$/fdr_as_artifact = "present"/' \
+    main.oxoflow > .as-artifact-test-tmp.oxoflow
+grep -q '^fdr_as_artifact = "present"$' .as-artifact-test-tmp.oxoflow
+trap 'rm -f .as-artifact-test-tmp.oxoflow' EXIT
+"$OXO" debug .as-artifact-test-tmp.oxoflow > /tmp/oxo-debug-as-artifact-$$.txt 2>&1
+[ "$(grep -cF 'as_artifact="--as-artifact present"' /tmp/oxo-debug-as-artifact-$$.txt)" -eq 8 ] \
+    || { echo "as_artifact branch: --as-artifact present not spliced into the FDR rules"; exit 1; }
+rm -f .as-artifact-test-tmp.oxoflow
+trap - EXIT
+echo "  8 control-fdr rules pass --as-artifact present"
 
 echo "==> UMI branch: dry-run with umi_read set"
 # Exclusive-gate sanity: setting umi_read must activate the annotate_umis flow
@@ -148,14 +184,30 @@ for rule in "table::vembrane_table_fusions" "report::process_fusion_call_tables"
 done
 echo "  vembrane_table_fusions / process_fusion_call_tables / datavzrd_fusion_calls off in the default plan"
 
-echo "==> somalier sample-swap chain (v6.11.0): default plan schedules all five rules"
-# Upstream get_final_output collects the plot pair, so find_sites -> extract
-# -> groups -> relate -> plot must all execute on the default path.
+echo "==> sample swaps (v6.12.0 optional): off in the default plan"
+# Upstream gates the somalier plot pair on sample_swaps/activate (default
+# false); with the gate off the whole five-rule chain must stay out of the
+# default plan.
 for rule in "qc::somalier_find_sites" "qc::somalier_extract" "qc::somalier_groups" "qc::somalier_relate" "qc::plot_putative_sample_swaps"; do
-    grep -qE "^  [0-9]+\. ${rule}[^ ]*  \[run" /tmp/oxo-dryrun-$$.txt \
-        || { echo "default plan: ${rule} not scheduled"; exit 1; }
+    if grep -qE "^  [0-9]+\. ${rule}[^ ]*  \[run" /tmp/oxo-dryrun-$$.txt; then
+        echo "default plan: ${rule} unexpectedly scheduled"; exit 1
+    fi
 done
-echo "  somalier_find_sites / extract / groups / relate / plot_putative_sample_swaps on in the default plan"
+echo "  somalier find_sites / extract / groups / relate / plot off in the default plan"
+
+echo "==> sample swaps branch: dry-run with sample_swaps_activate = true"
+sed -e 's/^sample_swaps_activate = false$/sample_swaps_activate = true/' \
+    main.oxoflow > .swaps-test-tmp.oxoflow
+grep -q '^sample_swaps_activate = true$' .swaps-test-tmp.oxoflow
+trap 'rm -f .swaps-test-tmp.oxoflow' EXIT
+"$OXO" dry-run .swaps-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-swaps-$$.txt 2>&1
+for rule in "qc::somalier_find_sites" "qc::somalier_extract" "qc::somalier_groups" "qc::somalier_relate" "qc::plot_putative_sample_swaps"; do
+    grep -qE "^  [0-9]+\. ${rule}[^ ]*  \[run" /tmp/oxo-dryrun-swaps-$$.txt \
+        || { echo "sample swaps branch: ${rule} not scheduled"; exit 1; }
+done
+rm -f .swaps-test-tmp.oxoflow
+trap - EXIT
+echo "  somalier find_sites / extract / groups / relate / plot on when activated"
 
 echo "==> atomize branch: dry-run with calling_atomize = true"
 # Upstream calling/atomize: the bcftools norm --atomize + sort chain and the
@@ -178,5 +230,10 @@ fi
 rm -f .atomize-test-tmp.oxoflow
 trap - EXIT
 echo "  atomize chain + atomized scatter/preprocess twins on; plain preprocess twin off"
+
+echo "==> candidate filter semantics (vembrane when available)"
+# Executes the configured expression on the upstream HIGH/MODERATE/LOW fixture;
+# the script reports a skip when vembrane is not installed (CI runner).
+python3 -I test/check_candidate_filter.py
 
 echo "PASS"
