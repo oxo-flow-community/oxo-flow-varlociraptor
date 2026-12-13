@@ -64,8 +64,10 @@ echo "==> UMI branch: dry-run with umi_read set"
 # (bam_index_sorted -> umi_tools group -> mark_duplicates with --BARCODE_TAG BX)
 # instead of the plain dedup; the BQSR chain keeps the DNA path.
 sed -e 's/^umi_read = ""$/umi_read = "some-umi"/' \
+    -e 's/^skip_ref_downloads = true$/skip_ref_downloads = false/' \
     main.oxoflow > .umi-test-tmp.oxoflow
 grep -q '^umi_read = "some-umi"$' .umi-test-tmp.oxoflow
+grep -q '^skip_ref_downloads = false$' .umi-test-tmp.oxoflow
 trap 'rm -f .umi-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .umi-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-umi-$$.txt 2>&1
 # Plan lines instantiate wildcards, so match rule-name prefixes and require
@@ -94,8 +96,10 @@ echo "==> RNA branch: dry-run with datatype=rna"
 # the BQSR chain re-sources from results/split/{sample}.bam; the DNA twins
 # and the consensus twins must stay off.
 sed -e 's/^datatype = "dna"$/datatype = "rna"/' \
+    -e 's/^skip_ref_downloads = true$/skip_ref_downloads = false/' \
     main.oxoflow > .rna-test-tmp.oxoflow
 grep -q '^datatype = "rna"$' .rna-test-tmp.oxoflow
+grep -q '^skip_ref_downloads = false$' .rna-test-tmp.oxoflow
 trap 'rm -f .rna-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .rna-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-rna-$$.txt 2>&1
 grep -qE "^  [0-9]+\. mapping::splitncigarreads[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
@@ -125,8 +129,10 @@ echo "==> testcase branch: dry-run with testcase_activate + testcase_locus"
 # (opt-in like upstream).
 sed -e 's/^testcase_activate = false$/testcase_activate = true/' \
     -e 's/^testcase_locus = ""$/testcase_locus = "chr1:1000-2000"/' \
+    -e 's/^skip_ref_downloads = true$/skip_ref_downloads = false/' \
     main.oxoflow > .testcase-test-tmp.oxoflow
 grep -q '^testcase_activate = true$' .testcase-test-tmp.oxoflow
+grep -q '^skip_ref_downloads = false$' .testcase-test-tmp.oxoflow
 grep -q '^testcase_locus = "chr1:1000-2000"$' .testcase-test-tmp.oxoflow
 trap 'rm -f .testcase-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .testcase-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-testcase-$$.txt 2>&1
@@ -146,8 +152,10 @@ echo "==> fusions branch: dry-run with calling=fusions + fusion_activate"
 # join the plan; the fusion:: STAR/arriba family activates.
 sed -e 's/^calling = "variants"$/calling = "fusions"/' \
     -e 's/^fusion_activate = false$/fusion_activate = true/' \
+    -e 's/^skip_ref_downloads = true$/skip_ref_downloads = false/' \
     main.oxoflow > .fusions-test-tmp.oxoflow
 grep -q '^calling = "fusions"$' .fusions-test-tmp.oxoflow
+grep -q '^skip_ref_downloads = false$' .fusions-test-tmp.oxoflow
 grep -q '^fusion_activate = true$' .fusions-test-tmp.oxoflow
 trap 'rm -f .fusions-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .fusions-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-fusions-$$.txt 2>&1
@@ -197,8 +205,10 @@ echo "  somalier find_sites / extract / groups / relate / plot off in the defaul
 
 echo "==> sample swaps branch: dry-run with sample_swaps_activate = true"
 sed -e 's/^sample_swaps_activate = false$/sample_swaps_activate = true/' \
+    -e 's/^skip_ref_downloads = true$/skip_ref_downloads = false/' \
     main.oxoflow > .swaps-test-tmp.oxoflow
 grep -q '^sample_swaps_activate = true$' .swaps-test-tmp.oxoflow
+grep -q '^skip_ref_downloads = false$' .swaps-test-tmp.oxoflow
 trap 'rm -f .swaps-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .swaps-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-swaps-$$.txt 2>&1
 for rule in "qc::somalier_find_sites" "qc::somalier_extract" "qc::somalier_groups" "qc::somalier_relate" "qc::plot_putative_sample_swaps"; do
