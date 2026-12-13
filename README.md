@@ -56,16 +56,21 @@ cd oxo-flow-varlociraptor
   fixed scenario. The repository ships tiny synthetic FASTQ fixtures
   (`test/fixtures/raw/`), so the default config validates and dry-runs
   cleanly without any downloads.
-- **Reference data (none to prepare, or provide your own)** — by default all
-  reference resources are downloaded by the workflow itself into `resources/`,
-  exactly like upstream: the GRCh38 primary assembly FASTA (Ensembl release
-  111) plus `.fai`/`.dict` indices, the Ensembl release 111 GTF annotation,
-  the VEP cache and plugins (release 111), REVEL scores, the Ensembl
-  known-variants VCFs, and the HPRC v1.1 human pangenome graph (~5 GB total;
+- **Reference data (provide your own, or opt into downloads)** — the port
+  defaults to `skip_ref_downloads=true`: the `ref::` download rules are gated
+  off and the resources must be pre-placed at the paths the rules declare
+  (see `modules/ref.oxoflow` `output =` lines), mirroring how the default
+  config points reads at the repo fixtures. Full set: the GRCh38 primary
+  assembly FASTA (Ensembl release 111) — `.fai`/`.dict` indices are derived
+  in-repo, the Ensembl release 111 GTF annotation, the extracted VEP cache
+  and plugins (release 111, incl. the `.cache_complete` /
+  `.plugins_complete` markers), REVEL scores zip, the concatenated
+  known-variants VCF, and the HPRC v1.1 human pangenome graph (~34 GB of
+  downloads / ~45 GB staged; the indexed VEP cache alone is 25.8 GB).
+  Set `skip_ref_downloads=false` to have the workflow download everything
+  itself into `resources/`, exactly like upstream (hardcoded URLs;
   requires unimpeded network access to ensembl.org, zenodo.org and the AWS
-  human-pangenomics bucket). To use pre-downloaded databases instead, place
-  them at the paths the `ref::` rules declare (see `modules/ref.oxoflow`
-  `output =` lines) and run with `skip_ref_downloads=true`.
+  human-pangenomics bucket).
 - **Compute** — up to 24 threads / 32 GB per rule declared on the default path
   (freebayes candidate calling: 24 threads — upstream 96 parallel jobs stay
   literal in the shell; vg giraffe mapping and pangenome autoindex: 24 threads
@@ -132,7 +137,7 @@ the 101 gated rules at run time when their key is `false`).
 | config key | upstream | default | notes |
 |---|---|---|---|
 | `reads_dir` | `config/units.tsv` | `test/fixtures/raw` | input FASTQs; upstream uses absolute /projects/... paths, the port reads from the repo fixtures |
-| `skip_ref_downloads` | — | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
+| `skip_ref_downloads` | — | `true` | gate off the `ref::` download rules; references must be pre-placed at the `ref::` resource paths. `false` = upstream behaviour (workflow downloads ~34 GB itself) |
 | `trimming_activate` | `trimming` section | `false` | SRA download (fasterq-dump) + fastp trimming rules |
 | `primers_activate` / `primers_fa1` / `primers_fa2` | `primers/trimming` | `false` / `""` / `""` | fgbio primer assignment/trimming flow; `primers_fa2` empty = single-end primer fasta |
 | `maf_activate` | `maf/activate` | `false` | vcf2maf.pl MAF export (variants + fusions) |
