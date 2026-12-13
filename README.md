@@ -66,11 +66,14 @@ cd oxo-flow-varlociraptor
   human-pangenomics bucket). To use pre-downloaded databases instead, place
   them at the paths the `ref::` rules declare (see `modules/ref.oxoflow`
   `output =` lines) and run with `skip_ref_downloads=true`.
-- **Compute** — up to 64 CPUs / 32 GB per rule on the default path (freebayes
-  candidate calling: 48 threads — upstream 96, scaled to the live box; vg
-  giraffe mapping: 64 threads; samtools sort: 16 threads / 32G; Varlociraptor
-  calling: 8G; consensus/bam-name sorting: 16 threads / 64G when the gated
-  branches are on).
+- **Compute** — up to 24 threads / 32 GB per rule declared on the default path
+  (freebayes candidate calling: 24 threads — upstream 96 parallel jobs stay
+  literal in the shell; vg giraffe mapping and pangenome autoindex: 24 threads
+  — upstream literals stay in the shells; the declared budgets are scaled to
+  the live box and must stay at or below the runner's `--max-threads` cap, or
+  the engine's pre-flight resource budget refuses to start the run; samtools
+  sort: 16 threads / 32G; Varlociraptor calling: 8G; consensus/bam-name
+  sorting: 16 threads / 64G when the gated branches are on).
 - **Tools** — conda environments with pinned versions, one env per tool pin
   set under `envs/` (declared per rule via `[rules.environment]` in the
   module files). No containers are used; conda/mamba is required at runtime.

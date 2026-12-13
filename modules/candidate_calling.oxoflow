@@ -71,8 +71,10 @@ log = "logs/freebayes/SRR702070_group.log"
 [rules.resources]
 # upstream runs freebayes-parallel with 96 jobs (the shell's literal 96);
 # the port scales the rule's own thread budget to this machine (live:
-# resource exhausted on the 64-core box at 96)
-threads = 48
+# resource exhausted on the 64-core box at 96). Bench box: fleet launch cap
+# --max-threads 24 — the engine's run pre-flight refuses declared threads
+# above the cap, so 48 blocked every run before rule 1.
+threads = 24
 
 [rules.environment]
 conda = "envs/freebayes.yaml"
