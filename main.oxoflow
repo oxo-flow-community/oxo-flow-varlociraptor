@@ -26,11 +26,16 @@ description = "Small and structural variant calling with Varlociraptor (port of 
 reads_dir = "test/fixtures/raw"
 
 # Skip the ref:: download rules (genome, annotation, VEP cache/plugins,
-# pangenome, REVEL, known variants — ~5 GB of public databases). Set to
-# true when you have pre-placed the files at the resource paths the rules
-# declare (see README "Reference databases"); the downloads are hardcoded
-# upstream URLs and need unimpeded network access.
-skip_ref_downloads = false
+# pangenome, REVEL, known variants — ~34 GB of downloads / ~45 GB staged,
+# dominated by the 25.8 GB indexed VEP cache). The port defaults to true,
+# like the rest of the default config (reads_dir -> repo fixtures): the
+# workflow must be runnable on machines without unimpeded egress (the
+# bench compute node is air-gapped) and without re-fetching tens of GB
+# per checkout. Place the files at the resource paths the ref:: rules
+# declare (see README "Reference databases") and the run proceeds
+# offline; set false to let the workflow download everything itself
+# (hardcoded upstream URLs, needs network).
+skip_ref_downloads = true
 
 # ---------------------------------------------------------------------------
 # Gated branch modules (all off by default; the default path is unchanged).
