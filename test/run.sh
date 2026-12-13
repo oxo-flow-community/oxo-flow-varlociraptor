@@ -224,8 +224,10 @@ echo "==> atomize branch: dry-run with calling_atomize = true"
 # atomized scatter input schedule, the atomized preprocess twin (with
 # --atomic-candidate-variants) replaces the plain one (exclusive when gates).
 sed -e 's/^calling_atomize = false$/calling_atomize = true/' \
+    -e 's/^skip_ref_downloads = true$/skip_ref_downloads = false/' \
     main.oxoflow > .atomize-test-tmp.oxoflow
 grep -q '^calling_atomize = true$' .atomize-test-tmp.oxoflow
+grep -q '^skip_ref_downloads = false$' .atomize-test-tmp.oxoflow
 trap 'rm -f .atomize-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .atomize-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-atomize-$$.txt 2>&1
 for rule in "candidate_calling::freebayes_atomize" "candidate_calling::freebayes_atomize_sort" "candidate_calling::scatter_candidates_freebayes_atomized" "calling::varlociraptor_preprocess_freebayes_atomized"; do
