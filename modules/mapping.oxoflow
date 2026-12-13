@@ -82,7 +82,12 @@ shell = """
 log = "logs/mapped/vg/SRR702070.log"
 
 [rules.resources]
-threads = 64
+# scaled to the bench box (fleet launch cap --max-threads 24, 8-CPU compute
+# node) — the engine's run pre-flight refuses declared threads above the
+# cap, so 64 blocked every run before rule 1. Shell literals (vg giraffe
+# -t 64, samtools view --threads 63) keep upstream behaviour; the tool
+# simply oversubscribes the node at this data scale.
+threads = 24
 
 [rules.environment]
 conda = "envs/vg.yaml"

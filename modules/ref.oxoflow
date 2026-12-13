@@ -200,7 +200,14 @@ vg autoindex --workflow sr-giraffe --workflow lr-giraffe --threads 64 \
 log = "logs/vg_autoindex.log"
 
 [rules.resources]
-threads = 64
+# scaled to the bench box (fleet launch cap --max-threads 24, 8-CPU compute
+# node): the engine's pre-flight resource budget refuses to start any run
+# whose declared threads exceed the cap ("resource budget too small; no
+# rules were run"), so 64 made every run dead-on-arrival. The vg autoindex
+# shell keeps its literal --threads 64 (upstream behaviour, mirrors the
+# freebayes rule's resources-only scaling convention); the tool simply
+# oversubscribes the node on this scale of data.
+threads = 24
 
 [rules.environment]
 conda = "envs/vg.yaml"
