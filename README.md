@@ -65,7 +65,12 @@ cd oxo-flow-varlociraptor
   requires unimpeded network access to ensembl.org, zenodo.org and the AWS
   human-pangenomics bucket). To use pre-downloaded databases instead, place
   them at the paths the `ref::` rules declare (see `modules/ref.oxoflow`
-  `output =` lines) and run with `skip_ref_downloads=true`.
+  `output =` lines) and run with `skip_ref_downloads=true`. If the pangenome
+  index outputs produced by `ref::pangenome_autoindex` are already built
+  elsewhere (e.g. on a large-memory job) and staged at those paths, also set
+  `skip_pangenome_autoindex=true` to gate off the `vg autoindex` rule itself;
+  the five files are then consumed as `resources/` inputs by
+  `mapping::map_reads_vg`.
 - **Compute** — up to 24 threads / 32 GB per rule declared on the default path
   (freebayes candidate calling: 24 threads — upstream 96 parallel jobs stay
   literal in the shell; vg giraffe mapping and pangenome autoindex: 24 threads
@@ -134,6 +139,7 @@ the 101 gated rules at run time when their key is `false`).
 |---|---|---|---|
 | `reads_dir` | `config/units.tsv` | `test/fixtures/raw` | input FASTQs; upstream uses absolute /projects/... paths, the port reads from the repo fixtures |
 | `skip_ref_downloads` | — | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
+| `skip_pangenome_autoindex` | — | `false` | `true` to gate off `ref::pangenome_autoindex` when its five declared index outputs (`resources/pangenome.homo_sapiens.GRCh38.{dist,shortread.withzip.min,longread.withzip.min,shortread.zipcodes,longread.zipcodes}`) are pre-built and staged at those paths (typically with `skip_ref_downloads=true`); `mapping::map_reads_vg` consumes them as existing `resources/` inputs; default `false` leaves the plan identical to today |
 | `delly_excluded_regions` | — | `""` | optional local copy of delly's excluded-regions TSV for `regions::download_delly_excluded_regions`; empty (default) keeps the runtime GitHub download, a local path copies that file to `results/regions/human.hg38.delly_excluded.bed` with no network access (not gated by `skip_ref_downloads`) |
 | `pangenome_autoindex_mem` | — | `""` | optional target-memory cap (`-M <value>`, e.g. `"60G"`) for `vg autoindex` in `ref::pangenome_autoindex`; empty (default) leaves the upstream vg autoindex command unchanged with no `-M` flag, non-empty splices `-M <value>` before the positional output/input arguments (vg otherwise plans for half of host RAM and can OOM inside a cgroup/Slurm memory limit) |
 | `trimming_activate` | `trimming` section | `false` | SRA download (fasterq-dump) + fastp trimming rules |
@@ -245,6 +251,7 @@ deliberate deviations:
 | `target_regions` list config | single BED path or a list of BED paths (`config.target_regions`, `len(...) > 0` gate) | upstream merges one or more files; the port merges all configured files with the same `sort -k1,1 -k2,2n | mergeBed` pipeline |
 | `filter_group_regions` `get_filter_targets` (bedtools intersect) | same command inline in the two `filter_group_regions_*` rules | byte-identical output; intersect branch only when `target_regions` is set |
 | upstream `pangenome_autoindex` has no memory flag (vg sizes for 1/2 of visible host RAM) | `config.pangenome_autoindex_mem` (default `""`): the shell splices `-M <value>` into `vg autoindex` only when set; empty leaves the executed command byte-identical with no `-M` flag | vg 1.73.0 has no cgroup `memory.max` awareness, so on a 1TB host it planned ~500G inside an 84G Slurm cgroup and was OOM-killed building the longread index; the optional knob lets bench deployments set `-M` without changing the default path |
+| upstream always runs `pangenome_autoindex` on the pangenome graph | `config.skip_pangenome_autoindex` (default `false`): `when = "!config.skip_pangenome_autoindex"` gates the rule off; the five declared index outputs become `resources/` inputs of `mapping::map_reads_vg` and must be pre-staged there | vg 1.73.0 OOM-kills in the longread-minimizer phase inside the bench per-job 84G cgroup (plain and with `-M 60G`), so the index outputs are built once in a dedicated big-memory job and staged; default `false` leaves the plan identical to today |
 | per-group `calling` column of `config/samples.tsv` | `[sample_groups.metadata] calling` on each group | fusions continuation rules gate on `wildcard.calling == "fusions" || "variants,fusions"` — the `calling.oxoflow` continuation, the `filtering.oxoflow` fusions FDR-control chain, and the fusions exports (`table::vembrane_table_fusions`, `report::process_fusion_call_tables`, `report::datavzrd_fusion_calls`); per upstream `get_control_fdr_input`, the fusions chain bypasses the annotation filter and consumes the raw fusions callset |
 | `vembrane_table` (calling_type=fusions instance of the single wildcard rule) | `table::vembrane_table_fusions`, same `when` gate as the filtering fusions chain | the fusions instance of `get_vembrane_config` drops the ANN fields (fusions records carry no ANN annotation) and `INFO['EVENT']` (consumed by the partner pairing) — 23 columns, header/expr precomputed like the variants instance |
 | `process_fusion_call_tables` arriba input (`expand` over the group's rna/fusions samples) | frozen to the default sample `results/arriba/SRR702070.fusions.annotated.tsv` (producer `fusion::annotate_exons`) | single fixture sample; with more than one fusions sample the port would need one rule per sample |
@@ -276,9 +283,12 @@ FDR events must be `somatic_tumor_high somatic_tumor_medium` with no
 splice the flag into all eight default-path `control_fdr` rules; the default
 `pangenome_autoindex_mem = ""` must leave the vg autoindex shell with an empty
 memory guard (no `-M` flag), while `"60G"` splices `-M 60G` ahead of the
-positional outputs/input. Six dry-run
+positional outputs/input; the default dry-run lists `ref::pangenome_autoindex`
+while `skip_pangenome_autoindex = true` removes it from the plan and keeps
+`mapping::map_reads_vg` scheduled. Seven dry-run
 branch checks flip gated config keys into a temporary copy of `main.oxoflow`
-(ribodetector-style exclusive-gate sanity for the `umi_read`, `datatype =
+(the `skip_pangenome_autoindex` gate just described, plus ribodetector-style
+exclusive-gate sanity for the `umi_read`, `datatype =
 "rna"`, `testcase_activate`/`testcase_locus` and `calling_atomize` branches,
 plus the fusions-continuation `calling` metadata gate and the sample-swap
 gate: the somalier chain is off in the default plan and all five rules

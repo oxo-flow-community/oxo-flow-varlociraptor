@@ -188,9 +188,14 @@ conda = "envs/curl.yaml"
 # pangenome_autoindex_mem (default ""): empty splices nothing, leaving the
 # upstream vg command byte-identical (no -M flag); a value such as "60G"
 # passes `-M 60G` before the positional output/input arguments.
+# Config skip_pangenome_autoindex (default false): when true the rule is
+# gated off and the five declared index outputs are consumed as pre-staged
+# resources/ inputs (same pattern as the skip_ref_downloads-gated downloads;
+# downstream mapping::map_reads_vg keeps its declared inputs unchanged).
 [[rules]]
 name = "pangenome_autoindex"
 description = "Index the pangenome graph with vg autoindex (sr- and lr-giraffe)"
+when = "!config.skip_pangenome_autoindex"
 input = ["resources/pangenome.homo_sapiens.GRCh38.gbz"]
 output = [
     "resources/pangenome.homo_sapiens.GRCh38.dist",

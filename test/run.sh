@@ -87,6 +87,54 @@ rm -f .autoindex-mem-test-tmp.oxoflow
 trap - EXIT
 echo "  empty omits -M; 60G passes -M 60G before positional args"
 
+echo "==> pangenome autoindex gate: default lists rule; pre-staged index skips it"
+# Default plan: ref::pangenome_autoindex is scheduled (state may be run or
+# skip when the five indexed outputs already exist on disk).
+grep -qE "^  [0-9]+\. ref::pangenome_autoindex  \[" /tmp/oxo-dryrun-$$.txt \
+    || { echo "default plan: ref::pangenome_autoindex missing"; exit 1; }
+# Gated: skip_pangenome_autoindex = true removes the rule while
+# mapping::map_reads_vg still consumes the five files as resources/ inputs.
+# In a clean checkout create nonempty scratch placeholders so the staged
+# inputs exist; only placeholders created here are removed afterwards.
+autoindex_cleanup() {
+    rm -f .autoindex-gate-test-tmp.oxoflow
+    for f in $autoindex_created; do rm -f "$f"; done
+}
+autoindex_created=""
+trap autoindex_cleanup EXIT
+for f in \
+    resources/pangenome.homo_sapiens.GRCh38.dist \
+    resources/pangenome.homo_sapiens.GRCh38.shortread.withzip.min \
+    resources/pangenome.homo_sapiens.GRCh38.longread.withzip.min \
+    resources/pangenome.homo_sapiens.GRCh38.shortread.zipcodes \
+    resources/pangenome.homo_sapiens.GRCh38.longread.zipcodes; do
+    if [ ! -e "$f" ]; then
+        printf 'placeholder-for-dryrun-input-check\n' > "$f"
+        autoindex_created="$autoindex_created $f"
+    fi
+done
+sed -e 's/^skip_pangenome_autoindex = false$/skip_pangenome_autoindex = true/' \
+    main.oxoflow > .autoindex-gate-test-tmp.oxoflow
+grep -q '^skip_pangenome_autoindex = true$' .autoindex-gate-test-tmp.oxoflow
+"$OXO" dry-run .autoindex-gate-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-autoindex-gate-$$.txt 2>&1
+if grep -qE "^  [0-9]+\. ref::pangenome_autoindex  \[" /tmp/oxo-dryrun-autoindex-gate-$$.txt; then
+    echo "autoindex gate: ref::pangenome_autoindex unexpectedly scheduled"; exit 1
+fi
+grep -qE "^  [0-9]+\. mapping::map_reads_vg[^ ]*  \[run" /tmp/oxo-dryrun-autoindex-gate-$$.txt \
+    || { echo "autoindex gate: mapping::map_reads_vg not scheduled"; exit 1; }
+for f in \
+    resources/pangenome.homo_sapiens.GRCh38.dist \
+    resources/pangenome.homo_sapiens.GRCh38.shortread.withzip.min \
+    resources/pangenome.homo_sapiens.GRCh38.longread.withzip.min \
+    resources/pangenome.homo_sapiens.GRCh38.shortread.zipcodes \
+    resources/pangenome.homo_sapiens.GRCh38.longread.zipcodes; do
+    grep -qF "     input ✓: $f" /tmp/oxo-dryrun-autoindex-gate-$$.txt \
+        || { echo "autoindex gate: $f not reported as satisfied input"; exit 1; }
+done
+autoindex_cleanup
+trap - EXIT
+echo "  default lists the rule; gated plan omits it and map_reads_vg sees the five staged inputs"
+
 echo "==> as_artifact branch: fdr_as_artifact = \"present\" splices the flag"
 # Upstream calling/fdr-control/events/some_id/as_artifact (v6.13.0): when the
 # optional list is set, every control-fdr call receives --as-artifact.
