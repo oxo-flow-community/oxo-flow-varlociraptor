@@ -32,6 +32,15 @@ reads_dir = "test/fixtures/raw"
 # upstream URLs and need unimpeded network access.
 skip_ref_downloads = false
 
+# Optional local override for delly's excluded-regions BED
+# (regions::download_delly_excluded_regions). That rule is not gated by
+# skip_ref_downloads upstream: empty (default) downloads the file from
+# delly's main branch at runtime (with a ghfast.top mirror fallback). Set to
+# a local path (e.g. a staged copy on an air-gapped cluster) to copy that
+# file to results/regions/human.hg38.delly_excluded.bed instead, with no
+# network access and the declared output path unchanged.
+delly_excluded_regions = ""
+
 # ---------------------------------------------------------------------------
 # Gated branch modules (all off by default; the default path is unchanged).
 # Each key maps to an upstream config section, see the module headers.

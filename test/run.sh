@@ -45,6 +45,22 @@ if grep -qE 'as_artifact="--as-artifact [^" ]+' /tmp/oxo-debug-$$.txt; then
 fi
 echo "  candidate filter keeps MODERATE+HIGH; FDR events high+medium, no present"
 
+echo "==> delly excluded-regions override: empty keeps curl, local path copies"
+# Default: the upstream runtime download command is unchanged.
+grep -qF 'curl https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o results/regions/human.hg38.delly_excluded.bed &> logs/download_delly_regions/human_hg38.log' /tmp/oxo-debug-$$.txt \
+    || { echo "default delly rule: upstream curl command missing"; exit 1; }
+# Override: a local path copies to the same declared output (no network).
+sed -e 's|^delly_excluded_regions = ""$|delly_excluded_regions = "/staged/human.hg38.excl.tsv"|' \
+    main.oxoflow > .delly-test-tmp.oxoflow
+grep -q '^delly_excluded_regions = "/staged/human.hg38.excl.tsv"$' .delly-test-tmp.oxoflow
+trap 'rm -f .delly-test-tmp.oxoflow' EXIT
+"$OXO" debug .delly-test-tmp.oxoflow > /tmp/oxo-debug-delly-$$.txt 2>&1
+grep -qF 'cp -f "/staged/human.hg38.excl.tsv" results/regions/human.hg38.delly_excluded.bed' /tmp/oxo-debug-delly-$$.txt \
+    || { echo "delly override: copy command not expanded"; exit 1; }
+rm -f .delly-test-tmp.oxoflow
+trap - EXIT
+echo "  empty = upstream curl; local path = cp to the same output"
+
 echo "==> as_artifact branch: fdr_as_artifact = \"present\" splices the flag"
 # Upstream calling/fdr-control/events/some_id/as_artifact (v6.13.0): when the
 # optional list is set, every control-fdr call receives --as-artifact.

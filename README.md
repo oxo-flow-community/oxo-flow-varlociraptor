@@ -84,7 +84,8 @@ cd oxo-flow-varlociraptor
   (`raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv`,
   with a `ghfast.top` mirror fallback), so its content can change upstream
   without a pinned version. Re-run reproducibility of the delly candidate
-  step therefore depends on that upstream file.
+  step therefore depends on that upstream file; on hosts without outbound
+  network access, set `delly_excluded_regions` to a staged local copy.
 - **Disk** — the reference downloads under `resources/` are large (pangenome
   graph, VEP cache, known-variants VCFs), and `results/` grows with BAMs,
   BCFs, tables and reports.
@@ -133,6 +134,7 @@ the 101 gated rules at run time when their key is `false`).
 |---|---|---|---|
 | `reads_dir` | `config/units.tsv` | `test/fixtures/raw` | input FASTQs; upstream uses absolute /projects/... paths, the port reads from the repo fixtures |
 | `skip_ref_downloads` | — | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
+| `delly_excluded_regions` | — | `""` | optional local copy of delly's excluded-regions TSV for `regions::download_delly_excluded_regions`; empty (default) keeps the runtime GitHub download, a local path copies that file to `results/regions/human.hg38.delly_excluded.bed` with no network access (not gated by `skip_ref_downloads`) |
 | `trimming_activate` | `trimming` section | `false` | SRA download (fasterq-dump) + fastp trimming rules |
 | `primers_activate` / `primers_fa1` / `primers_fa2` | `primers/trimming` | `false` / `""` / `""` | fgbio primer assignment/trimming flow; `primers_fa2` empty = single-end primer fasta |
 | `maf_activate` | `maf/activate` | `false` | vcf2maf.pl MAF export (variants + fusions) |

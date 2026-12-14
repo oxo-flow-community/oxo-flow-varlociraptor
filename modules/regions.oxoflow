@@ -139,11 +139,23 @@ log = "logs/regions/SRR702070_group.covered_regions.filtered.log"
 conda = "envs/awk_bedtools.yaml"
 
 # ---- upstream rule: download_delly_excluded_regions ------------------------
+# Not gated by skip_ref_downloads upstream: this small BED is fetched at
+# runtime from delly's main branch (with a ghfast.top mirror fallback). On an
+# air-gapped host set config.delly_excluded_regions to a local path (staged
+# reference data); the rule then copies that file to the same declared output
+# with no network access. Empty (default) keeps the upstream download command
+# unchanged.
 [[rules]]
 name = "download_delly_excluded_regions"
-description = "Download delly's excluded regions for hg38"
+description = "Fetch delly's excluded regions for hg38 (runtime download, or copy a configured local file)"
 output = ["results/regions/human.hg38.delly_excluded.bed"]
-shell = "curl https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o {output} &> {log} || curl https://ghfast.top/https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o {output} &> {log}"
+shell = """
+if [ -n "{config.delly_excluded_regions}" ]; then
+  (echo "Using local delly excluded regions: {config.delly_excluded_regions}"; cp -f "{config.delly_excluded_regions}" {output}) &> {log}
+else
+  curl https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o {output} &> {log} || curl https://ghfast.top/https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o {output} &> {log}
+fi
+"""
 log = "logs/download_delly_regions/human_hg38.log"
 
 [rules.environment]
