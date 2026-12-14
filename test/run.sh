@@ -61,6 +61,32 @@ rm -f .delly-test-tmp.oxoflow
 trap - EXIT
 echo "  empty = upstream curl; local path = cp to the same output"
 
+echo "==> pangenome autoindex memory target: empty omits -M, value splices -M before positionals"
+# Default: the expanded autoindex shell keeps the upstream vg invocation and
+# only builds the -M flag when the config value is non-empty.
+grep -qF 'autoindex_mem=""' /tmp/oxo-debug-$$.txt \
+    || { echo "default autoindex rule: empty autoindex_mem not found"; exit 1; }
+grep -qF 'if [ -n "" ]; then' /tmp/oxo-debug-$$.txt \
+    || { echo "default autoindex rule: empty memory guard not found"; exit 1; }
+grep -qF 'vg autoindex --workflow sr-giraffe --workflow lr-giraffe --threads 64' /tmp/oxo-debug-$$.txt \
+    || { echo "default autoindex rule: upstream vg autoindex command missing"; exit 1; }
+if grep -qF 'autoindex_mem="-M 60G"' /tmp/oxo-debug-$$.txt; then
+    echo "default autoindex rule: 60G flag unexpectedly present"; exit 1
+fi
+# Override: a memory target splices -M <value> before the positional args.
+sed -e 's|^pangenome_autoindex_mem = ""$|pangenome_autoindex_mem = "60G"|' \
+    main.oxoflow > .autoindex-mem-test-tmp.oxoflow
+grep -q '^pangenome_autoindex_mem = "60G"$' .autoindex-mem-test-tmp.oxoflow
+trap 'rm -f .autoindex-mem-test-tmp.oxoflow' EXIT
+"$OXO" debug .autoindex-mem-test-tmp.oxoflow > /tmp/oxo-debug-autoindex-mem-$$.txt 2>&1
+grep -qF 'autoindex_mem="-M 60G"' /tmp/oxo-debug-autoindex-mem-$$.txt \
+    || { echo "autoindex memory override: -M 60G not expanded"; exit 1; }
+grep -qF '$autoindex_mem resources/pangenome.homo_sapiens.GRCh38.dist' /tmp/oxo-debug-autoindex-mem-$$.txt \
+    || { echo "autoindex memory override: flag is not ahead of positional args"; exit 1; }
+rm -f .autoindex-mem-test-tmp.oxoflow
+trap - EXIT
+echo "  empty omits -M; 60G passes -M 60G before positional args"
+
 echo "==> as_artifact branch: fdr_as_artifact = \"present\" splices the flag"
 # Upstream calling/fdr-control/events/some_id/as_artifact (v6.13.0): when the
 # optional list is set, every control-fdr call receives --as-artifact.

@@ -41,6 +41,15 @@ skip_ref_downloads = false
 # network access and the declared output path unchanged.
 delly_excluded_regions = ""
 
+# Optional target-memory cap for vg autoindex in ref::pangenome_autoindex
+# (bioconda vg 1.73.0 supports `-M, --target-mem MEM`, formatted INT[kMG]).
+# Empty (default) leaves the upstream vg autoindex command unchanged and
+# omits -M entirely (vg auto-sizes to half of the host's visible RAM when
+# unset, which can OOM inside a cgroup/Slurm memory limit). Set to a size
+# such as "60G" to pass `-M 60G` to vg autoindex before the positional
+# output/input arguments.
+pangenome_autoindex_mem = ""
+
 # ---------------------------------------------------------------------------
 # Gated branch modules (all off by default; the default path is unchanged).
 # Each key maps to an upstream config section, see the module headers.

@@ -181,6 +181,13 @@ log = "logs/get_pangenome.log"
 conda = "envs/curl.yaml"
 
 # ---- upstream rule: pangenome_autoindex -----------------------------------
+# Upstream runs vg autoindex without a memory hint, so vg sizes its indexes
+# for half of the host's visible RAM. vg 1.73.0 does not read cgroup
+# memory.max; inside a Slurm/cgroup memory limit that overplans and gets
+# OOM-killed while building the longread index. Optional config
+# pangenome_autoindex_mem (default ""): empty splices nothing, leaving the
+# upstream vg command byte-identical (no -M flag); a value such as "60G"
+# passes `-M 60G` before the positional output/input arguments.
 [[rules]]
 name = "pangenome_autoindex"
 description = "Index the pangenome graph with vg autoindex (sr- and lr-giraffe)"
@@ -193,9 +200,13 @@ output = [
     "resources/pangenome.homo_sapiens.GRCh38.longread.zipcodes",
 ]
 shell = """
+autoindex_mem=""
+if [ -n "{config.pangenome_autoindex_mem}" ]; then
+    autoindex_mem="-M {config.pangenome_autoindex_mem}"
+fi
 vg autoindex --workflow sr-giraffe --workflow lr-giraffe --threads 64 \
   --gbz {input} --prefix resources/pangenome.homo_sapiens.GRCh38 \
-  {output[0]} {output[1]} {output[2]} {output[3]} {output[4]} {input} 2> {log}
+  $autoindex_mem {output[0]} {output[1]} {output[2]} {output[3]} {output[4]} {input} 2> {log}
 """
 log = "logs/vg_autoindex.log"
 
