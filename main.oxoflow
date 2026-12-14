@@ -32,6 +32,17 @@ reads_dir = "test/fixtures/raw"
 # upstream URLs and need unimpeded network access.
 skip_ref_downloads = false
 
+# Skip only the ref::pangenome_autoindex rule (`vg autoindex`), leaving every
+# other ref:: rule untouched. Set to true when the five index outputs
+# (resources/pangenome.homo_sapiens.GRCh38.{dist,shortread.withzip.min,
+# longread.withzip.min,shortread.zipcodes,longread.zipcodes}) are pre-built
+# and present at the declared resource paths (e.g. staged under BENCH_HOME
+# and symlinked in, see README "Reference databases"). Useful on
+# memory-capped hosts where vg 1.73.0's longread-minimizer phase exceeds the
+# per-job memory limit; on an air-gapped cluster this is normally combined
+# with skip_ref_downloads = true.
+skip_pangenome_autoindex = false
+
 # Optional local override for delly's excluded-regions BED
 # (regions::download_delly_excluded_regions). That rule is not gated by
 # skip_ref_downloads upstream: empty (default) downloads the file from
