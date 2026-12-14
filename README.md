@@ -135,6 +135,7 @@ the 101 gated rules at run time when their key is `false`).
 | `reads_dir` | `config/units.tsv` | `test/fixtures/raw` | input FASTQs; upstream uses absolute /projects/... paths, the port reads from the repo fixtures |
 | `skip_ref_downloads` | — | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
 | `delly_excluded_regions` | — | `""` | optional local copy of delly's excluded-regions TSV for `regions::download_delly_excluded_regions`; empty (default) keeps the runtime GitHub download, a local path copies that file to `results/regions/human.hg38.delly_excluded.bed` with no network access (not gated by `skip_ref_downloads`) |
+| `pangenome_autoindex_mem` | — | `""` | optional target-memory cap (`-M <value>`, e.g. `"60G"`) for `vg autoindex` in `ref::pangenome_autoindex`; empty (default) leaves the upstream vg autoindex command unchanged with no `-M` flag, non-empty splices `-M <value>` before the positional output/input arguments (vg otherwise plans for half of host RAM and can OOM inside a cgroup/Slurm memory limit) |
 | `trimming_activate` | `trimming` section | `false` | SRA download (fasterq-dump) + fastp trimming rules |
 | `primers_activate` / `primers_fa1` / `primers_fa2` | `primers/trimming` | `false` / `""` / `""` | fgbio primer assignment/trimming flow; `primers_fa2` empty = single-end primer fasta |
 | `maf_activate` | `maf/activate` | `false` | vcf2maf.pl MAF export (variants + fusions) |
@@ -243,6 +244,7 @@ deliberate deviations:
 | `filter_offtarget_variants` (wrapper v2.3.2/bio/bcftools/filter, `params.extra=""`) | pass-through `bcftools filter -o/-O b` on the fixed calls; the `regions`/index inputs are declared (as upstream) so `get_target_regions` and the candidate indexes exist pre-scatter | the pinned wrapper consumes only `input[0]` (verified against its source); the actual target-region restriction is the `filter_group_regions` bedtools intersect below |
 | `target_regions` list config | single BED path or a list of BED paths (`config.target_regions`, `len(...) > 0` gate) | upstream merges one or more files; the port merges all configured files with the same `sort -k1,1 -k2,2n | mergeBed` pipeline |
 | `filter_group_regions` `get_filter_targets` (bedtools intersect) | same command inline in the two `filter_group_regions_*` rules | byte-identical output; intersect branch only when `target_regions` is set |
+| upstream `pangenome_autoindex` has no memory flag (vg sizes for 1/2 of visible host RAM) | `config.pangenome_autoindex_mem` (default `""`): the shell splices `-M <value>` into `vg autoindex` only when set; empty leaves the executed command byte-identical with no `-M` flag | vg 1.73.0 has no cgroup `memory.max` awareness, so on a 1TB host it planned ~500G inside an 84G Slurm cgroup and was OOM-killed building the longread index; the optional knob lets bench deployments set `-M` without changing the default path |
 | per-group `calling` column of `config/samples.tsv` | `[sample_groups.metadata] calling` on each group | fusions continuation rules gate on `wildcard.calling == "fusions" || "variants,fusions"` — the `calling.oxoflow` continuation, the `filtering.oxoflow` fusions FDR-control chain, and the fusions exports (`table::vembrane_table_fusions`, `report::process_fusion_call_tables`, `report::datavzrd_fusion_calls`); per upstream `get_control_fdr_input`, the fusions chain bypasses the annotation filter and consumes the raw fusions callset |
 | `vembrane_table` (calling_type=fusions instance of the single wildcard rule) | `table::vembrane_table_fusions`, same `when` gate as the filtering fusions chain | the fusions instance of `get_vembrane_config` drops the ANN fields (fusions records carry no ANN annotation) and `INFO['EVENT']` (consumed by the partner pairing) — 23 columns, header/expr precomputed like the variants instance |
 | `process_fusion_call_tables` arriba input (`expand` over the group's rna/fusions samples) | frozen to the default sample `results/arriba/SRR702070.fusions.annotated.tsv` (producer `fusion::annotate_exons`) | single fixture sample; with more than one fusions sample the port would need one rule per sample |
@@ -271,7 +273,10 @@ scan for unexpanded wildcards, and focused config checks: the default
 candidate filter must keep MODERATE+HIGH (both expanded commands), the default
 FDR events must be `somatic_tumor_high somatic_tumor_medium` with no
 `present`/`--as-artifact`, and setting `fdr_as_artifact = "present"` must
-splice the flag into all eight default-path `control_fdr` rules. Six dry-run
+splice the flag into all eight default-path `control_fdr` rules; the default
+`pangenome_autoindex_mem = ""` must leave the vg autoindex shell with an empty
+memory guard (no `-M` flag), while `"60G"` splices `-M 60G` ahead of the
+positional outputs/input. Six dry-run
 branch checks flip gated config keys into a temporary copy of `main.oxoflow`
 (ribodetector-style exclusive-gate sanity for the `umi_read`, `datatype =
 "rna"`, `testcase_activate`/`testcase_locus` and `calling_atomize` branches,
