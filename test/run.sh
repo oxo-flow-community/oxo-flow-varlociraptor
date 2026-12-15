@@ -87,6 +87,32 @@ rm -f .autoindex-mem-test-tmp.oxoflow
 trap - EXIT
 echo "  empty omits -M; 60G passes -M 60G before positional args"
 
+echo "==> datavzrd spells dir: empty keeps online fetch; path passed to all report rules"
+grep -qF 'datavzrd_spells_dir = ""' main.oxoflow \
+    || { echo "datavzrd_spells_dir config key missing"; exit 1; }
+# All 3 datavzrd report rule shells (variants, coverage, and the gated
+# fusions rule) pass the configured spells dir.
+[ "$(grep -cF -- '--spells-dir "{config.datavzrd_spells_dir}"' modules/report.oxoflow)" -eq 3 ] \
+    || { echo "datavzrd rules: --spells-dir missing from a report rule"; exit 1; }
+# Default: the active report rules receive the empty value, so
+# scripts/datavzrd.py leaves the rendered YAML untouched (online spells).
+[ "$(grep -cF -- '--spells-dir ""' /tmp/oxo-debug-$$.txt)" -eq 2 ] \
+    || { echo "default datavzrd rules: --spells-dir empty not passed"; exit 1; }
+# Override: a staged spells directory is threaded into the datavzrd rules.
+sed -e 's|^datavzrd_spells_dir = ""$|datavzrd_spells_dir = "/staged/datavzrd_spells"|' \
+    main.oxoflow > .spells-test-tmp.oxoflow
+grep -q '^datavzrd_spells_dir = "/staged/datavzrd_spells"$' .spells-test-tmp.oxoflow
+trap 'rm -f .spells-test-tmp.oxoflow' EXIT
+"$OXO" debug .spells-test-tmp.oxoflow > /tmp/oxo-debug-spells-$$.txt 2>&1
+[ "$(grep -cF -- '--spells-dir "/staged/datavzrd_spells"' /tmp/oxo-debug-spells-$$.txt)" -eq 2 ] \
+    || { echo "datavzrd spells dir override: --spells-dir not expanded in active report rules"; exit 1; }
+rm -f .spells-test-tmp.oxoflow
+trap - EXIT
+echo "  default passes empty; /staged/datavzrd_spells expands in datavzrd report rules"
+
+echo "==> datavzrd spell url rewrite semantics (writes spell urls to local spell.yaml)"
+python3 -I test/check_datavzrd_spells.py
+
 echo "==> pangenome autoindex gate: default lists rule; pre-staged index skips it"
 # Default plan: ref::pangenome_autoindex is scheduled (state may be run or
 # skip when the five indexed outputs already exist on disk).
