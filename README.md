@@ -49,23 +49,35 @@ cd oxo-flow-varlociraptor
 ### 3. Requirements
 
 - **Input reads (user-provided)** — paired-end FASTQ at
-  `reads_dir/<sample>_1.fastq.gz` and `reads_dir/<sample>_2.fastq.gz`
-  (paired-end only). The sample cohort is declared in `[[sample_groups]]` with
-  group metadata (alias, platform, purity, datatype, calling mode) expressed
-  through the sample group name — one sample group = one tumor sample with a
-  fixed scenario. The repository ships tiny synthetic FASTQ fixtures
-  (`test/fixtures/raw/`), so the default config validates and dry-runs
-  cleanly without any downloads.
+  `reads_dir/SRR702070_1.fastq.gz` and `reads_dir/SRR702070_2.fastq.gz`
+  (paired-end only). **The current port freezes the sample id `SRR702070` and
+  group name `SRR702070_group` in the rule paths and shell commands** (the
+  upstream single-row `config/samples.tsv`); `[[sample_groups]]` declares that
+  one group and `[sample_groups.metadata] calling` selects `variants` or
+  `fusions`. The remaining sample metadata (alias `tumor`, platform
+  `ILLUMINA`, purity 1.0, datatype `dna`) is frozen in
+  `resources/scenarios/SRR702070_group.yaml` and
+  `resources/datavzrd/*.variables.json`, not read from config. To run on your
+  own data either overwrite the two fixture-named FASTQs under `reads_dir`
+  (keep the file names), or rename the sample/group by sweeping the literal
+  names (replace `SRR702070_group` before `SRR702070`) across `main.oxoflow`,
+  `modules/*.oxoflow`, `resources/scenarios/` (rename the scenario file),
+  `resources/datavzrd/*.variables.json` and `test/generate_fixture.py`, and
+  update the alias in the scenario/variables files if desired. An arbitrary
+  sample id does **not** work without that sweep. The repository ships tiny
+  synthetic FASTQ fixtures (`test/fixtures/raw/`), so the default config
+  validates and dry-runs cleanly without any downloads.
 - **Reference data (none to prepare, or provide your own)** — by default all
   reference resources are downloaded by the workflow itself into `resources/`,
   exactly like upstream: the GRCh38 primary assembly FASTA (Ensembl release
   111) plus `.fai`/`.dict` indices, the Ensembl release 111 GTF annotation,
   the VEP cache and plugins (release 111), REVEL scores, the Ensembl
-  known-variants VCFs, and the HPRC v1.1 human pangenome graph (~5 GB total;
-  requires unimpeded network access to ensembl.org, zenodo.org and the AWS
-  human-pangenomics bucket). To use pre-downloaded databases instead, place
-  them at the paths the `ref::` rules declare (see `modules/ref.oxoflow`
-  `output =` lines) and run with `skip_ref_downloads=true`. If the pangenome
+  known-variants VCFs, and the HPRC v1.1 human pangenome graph (tens of GB
+  total — see Disk; requires unimpeded network access to ensembl.org,
+  zenodo.org and the AWS human-pangenomics bucket). To use pre-downloaded
+  databases instead, place them at the paths the `ref::` rules declare (see
+  `modules/ref.oxoflow` `output =` lines) and run with
+  `skip_ref_downloads=true`. If the pangenome
   index outputs produced by `ref::pangenome_autoindex` are already built
   elsewhere (e.g. on a large-memory job) and staged at those paths, also set
   `skip_pangenome_autoindex=true` to gate off the `vg autoindex` rule itself;
@@ -82,6 +94,13 @@ cd oxo-flow-varlociraptor
 - **Tools** — conda environments with pinned versions, one env per tool pin
   set under `envs/` (declared per rule via `[rules.environment]` in the
   module files). No containers are used; conda/mamba is required at runtime.
+  `envs/vep.yaml` pins `ensembl-vep=115.2` (the `v8.0.0/bio/vep/{annotate,cache}`
+  wrapper environment at upstream v6.13.1) while the annotation and cache rules
+  target the Ensembl release **111** cache/plugins (upstream
+  `ref.release: 111`). That binary/cache pairing is upstream-faithful, not a
+  port deviation; the live bench run completed `annotation::annotate_variants`
+  with the release-111 cache and VEP 115.2 (empty annotate log), and the
+  networked download rules fetch release 111 for the same env.
 - **Reproducibility caveat** — the delly excluded-regions BED
   (`results/regions/human.hg38.delly_excluded.bed`,
   `regions::download_delly_excluded_regions`) is fetched at runtime from
@@ -92,8 +111,41 @@ cd oxo-flow-varlociraptor
   step therefore depends on that upstream file; on hosts without outbound
   network access, set `delly_excluded_regions` to a staged local copy.
 - **Disk** — the reference downloads under `resources/` are large (pangenome
-  graph, VEP cache, known-variants VCFs), and `results/` grows with BAMs,
-  BCFs, tables and reports.
+  graph ~4.2 GB, known-variants VCF ~12 GB, VEP cache ~26 GB, genome ~3 GB and
+  annotation ~1.4 GB unpacked; ≈44 GB compressed downloads / ≈50 GB unpacked
+  total, plus ≈46 GB for the five pangenome Giraffe index outputs when
+  pre-built), and `results/` grows with BAMs, BCFs, tables and reports.
+
+### Offline / air-gapped deployment (bench profile)
+
+The catalog live bench computes on an air-gapped node (no outbound egress) in
+Slurm launch mode and passes an operator profile
+(`etc/profiles/oxo-flow-varlociraptor.args`) with:
+
+```
+--arg skip_ref_downloads=true
+--arg delly_excluded_regions=<BENCH_HOME>/refdata/varlociraptor/human.hg38.excl.tsv
+--arg skip_pangenome_autoindex=true
+--arg datavzrd_spells_dir=<BENCH_HOME>/refdata/varlociraptor/datavzrd_spells
+```
+
+References are staged once under `<BENCH_HOME>/refdata/varlociraptor/` (genome
+FASTA/`.fai`, annotation GTF, REVEL zip, known-variants VCF, pangenome `.gbz`,
+VEP cache/plugins, delly excluded-regions TSV, the datavzrd spells tree and
+the five pangenome Giraffe index files) and symlinked into the checkout's
+declared `resources/` paths. The five `ref::pangenome_autoindex` outputs were
+built once in a dedicated 32-thread / 300 GB Slurm job (vg 1.73.0, ~46 min)
+because `vg autoindex`'s longread-minimizer phase was OOM-killed inside the
+default per-job memory limit; with `skip_pangenome_autoindex=true` that rule is
+gated off and `mapping::map_reads_vg` consumes the staged index files as
+`resources/` inputs. `delly_excluded_regions` replaces the runtime GitHub
+download of delly's excluded-regions TSV, and `datavzrd_spells_dir` supplies
+the four staged spell directories (`v1.2.2/med/clin-sig`,
+`v1.2.2/logic/boolean`, `v1.5.0/med/alleles`, `v1.6.0/stats/p-value`) so the
+datavzrd report resolves spells without network access. On a networked host
+the default config (`skip_ref_downloads=false`,
+`skip_pangenome_autoindex=false`, empty overrides) downloads everything itself
+and is unchanged.
 
 ## Usage
 
@@ -108,7 +160,8 @@ export OXO=oxo-flow
 # 2. Preview the execution plan (the shipped fixtures are the default config)
 "$OXO" dry-run main.oxoflow --samples first:1
 
-# 3. Run with your own data: set reads_dir and the sample group list, then
+# 3. Run with your own data: put SRR702070_1/2.fastq.gz under reads_dir
+#    (or rename the frozen sample/group — see Requirements), then
 "$OXO" run main.oxoflow -j 1
 
 # Acceptance test (validate + lint + dry-run + debug):
@@ -210,13 +263,26 @@ somalier swap chain, off by default like upstream). All default to off /
 
 ## Source
 
-Upstream: **[snakemake-workflows/dna-seq-varlociraptor](https://github.com/snakemake-workflows/dna-seq-varlociraptor)** @ `v6.13.1` (commit `42164f27228d23c8abfbce0d64c784666e82e385`), MIT license. Created 2026-08-15, updated 2026-12-12; this workflow may lag behind upstream releases. See [NOTICE.md](NOTICE.md) for attribution.
+Upstream: **[snakemake-workflows/dna-seq-varlociraptor](https://github.com/snakemake-workflows/dna-seq-varlociraptor)** @ `v6.13.1` (commit `42164f27228d23c8abfbce0d64c784666e82e385`), MIT license. Created 2026-08-15, updated 2026-12-16; this workflow may lag behind upstream releases. See [NOTICE.md](NOTICE.md) for attribution.
 
-The v6.13.1 refresh was verified with oxo-flow 0.35.0 (`validate`, `lint`,
-`dry-run` and the focused candidate-filter/FDR checks in `test/run.sh`). The
-last live bench run predates this refresh, so this README makes no live-parity
-claim for the new pin; ganon taxonomic profiling and the Snakemake `pipe()`
-trimming outputs are deferred (see Fidelity).
+The v6.13.1 refresh (this repository at commit
+`942a6dcdc01344dab45da1543a61bdc9612b5980`) was verified with oxo-flow
+0.35.1: `validate` (189 rules / 371 dependencies),
+`lint`, `dry-run`, the focused checks in `test/run.sh`, and a full live bench
+run on 2026-12-15 over the shipped tiny fixtures with the offline staged
+references described above. Under the bench profile the default path completed
+**80/80 scheduled rules with exit 0** (the 88 default-path rules minus the
+reference-download and pangenome-autoindex rules gated off by the profile), and
+the surface-bound evidence pair is published on the catalog's `evidence` branch
+(`evidence/oxo-flow-varlociraptor/evidence/live/1-045f60c2554e74d78976e839c384f5ef3324ae1dcc6bf1c753957103818717ca.json`,
+surface hash `sha256:045f60c2554e74d78976e839c384f5ef3324ae1dcc6bf1c753957103818717ca`,
+engine 0.35.1, exit 0). CI runs the same `test/run.sh` on oxo-flow 0.35.0.
+That live run exercises only the default-path configuration: no gated branch
+module, `calling = "fusions"`, `target_regions`, `umi_read`,
+`datatype = "rna"`, `consensus_activate`, `sample_swaps_activate`,
+`calling_atomize` or non-default caller flag was active, so no live-parity
+claim is made for branches not exercised. ganon taxonomic profiling and the
+Snakemake `pipe()` trimming outputs are deferred (see Fidelity).
 
 ## Fidelity
 
@@ -296,10 +362,19 @@ plus the fusions-continuation `calling` metadata gate and the sample-swap
 gate: the somalier chain is off in the default plan and all five rules
 schedule when `sample_swaps_activate = true`; the fusions check also asserts
 the fusions table/joined-table/datavzrd fusion-report rules join the plan).
-When vembrane is on PATH, `test/check_candidate_filter.py` runs the configured
-expression on the upstream high/moderate/low fixture and asserts HIGH and
-MODERATE records survive; otherwise it reports a skip. CI runs the same
-script on every push.
+The script also runs documentation/config drift guards: the README must state
+the frozen single-sample contract (`SRR702070` / `SRR702070_group`) and the
+rename sweep, document the four offline bench keys and their profile `--arg`
+lines plus the 32-thread / 300 GB pre-built pangenome index boundary, and
+name the VEP 115.2 / release-111 cache pairing; `metadata.json`'s `rating`
+must not contradict the README live claim (a `live-verified` rating requires
+the verified commit `942a6dcd...` and `oxo-flow 0.35.1`, and the stale
+"last live bench run predates this refresh" sentence is forbidden), and the
+metadata compute requirement must match the declared 24-thread / 32 GB
+default-path cap. When vembrane is on PATH, `test/check_candidate_filter.py`
+runs the configured expression on the upstream high/moderate/low fixture and
+asserts HIGH and MODERATE records survive; otherwise it reports a skip. CI
+runs the same script on every push.
 
 ## License
 
