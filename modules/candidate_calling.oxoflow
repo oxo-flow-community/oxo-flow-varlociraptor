@@ -175,7 +175,7 @@ description = "Index the fixed freebayes candidates (bcftools index)"
 when = "len(config.target_regions) > 0"
 input = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.bcf"]
 output = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/candidate-calls/freebayes/SRR702070_group/SRR702070_group.log"
 
 [rules.environment]
@@ -187,7 +187,7 @@ description = "Index the fixed delly candidates (bcftools index)"
 when = "len(config.target_regions) > 0"
 input = ["results/candidate-calls/delly/SRR702070_group/SRR702070_group.no_bnds.bcf"]
 output = ["results/candidate-calls/delly/SRR702070_group/SRR702070_group.no_bnds.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/candidate-calls/delly/SRR702070_group/SRR702070_group.no_bnds.log"
 
 [rules.environment]
@@ -322,9 +322,14 @@ output = [
     "results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.0.annotated.bcf",
     "results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.0.stats.html",
 ]
+# --rerun safety: remove stale declared outputs first, pass --force_overwrite
+# (VEP refuses an existing --stats_file), and run under set -euo pipefail so
+# any VEP/bcftools failure stays nonzero while stderr is still captured in {log}.
 shell = """
-(bcftools view '{input[0]}' | \
- vep --af_gnomade --vcf_info_field ANN --fork 4 --format vcf --vcf \
+(set -euo pipefail
+rm -f {output[0]} {output[1]}
+bcftools view '{input[0]}' | \
+ vep --af_gnomade --force_overwrite --vcf_info_field ANN --fork 4 --format vcf --vcf \
    --offline --cache --dir_cache resources/vep/cache --cache_version 111 \
    --species homo_sapiens --assembly GRCh38 \
    --fasta {input[3]} --dir_plugins resources/vep/plugins \
@@ -354,9 +359,14 @@ output = [
     "results/candidate-calls/delly/SRR702070_group/SRR702070_group.0.annotated.bcf",
     "results/candidate-calls/delly/SRR702070_group/SRR702070_group.0.stats.html",
 ]
+# --rerun safety: remove stale declared outputs first, pass --force_overwrite
+# (VEP refuses an existing --stats_file), and run under set -euo pipefail so
+# any VEP/bcftools failure stays nonzero while stderr is still captured in {log}.
 shell = """
-(bcftools view '{input[0]}' | \
- vep --af_gnomade --vcf_info_field ANN --fork 4 --format vcf --vcf \
+(set -euo pipefail
+rm -f {output[0]} {output[1]}
+bcftools view '{input[0]}' | \
+ vep --af_gnomade --force_overwrite --vcf_info_field ANN --fork 4 --format vcf --vcf \
    --offline --cache --dir_cache resources/vep/cache --cache_version 111 \
    --species homo_sapiens --assembly GRCh38 \
    --fasta {input[3]} --dir_plugins resources/vep/plugins \

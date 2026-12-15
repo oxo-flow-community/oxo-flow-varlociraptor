@@ -272,7 +272,7 @@ name = "bcf_index_filtered"
 description = "Index the annotation-filtered calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/filtered/filtered_ann/SRR702070_group/some_id/SRR702070_group.variants.0.bcf"]
 output = ["results/calls/filtered/filtered_ann/SRR702070_group/some_id/SRR702070_group.variants.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/filtered_ann/SRR702070_group/some_id/SRR702070_group.variants.0.log"
 
 [rules.environment]
@@ -284,7 +284,7 @@ name = "bcf_index_fdr_SNV"
 description = "Index the FDR-controlled SNV calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.SNV.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.SNV.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.SNV.variants.log"
 
 [rules.environment]
@@ -295,7 +295,7 @@ name = "bcf_index_fdr_INS"
 description = "Index the FDR-controlled INS calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INS.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INS.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INS.variants.log"
 
 [rules.environment]
@@ -306,7 +306,7 @@ name = "bcf_index_fdr_DEL"
 description = "Index the FDR-controlled DEL calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DEL.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DEL.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DEL.variants.log"
 
 [rules.environment]
@@ -317,7 +317,7 @@ name = "bcf_index_fdr_MNV"
 description = "Index the FDR-controlled MNV calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.MNV.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.MNV.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.MNV.variants.log"
 
 [rules.environment]
@@ -328,7 +328,7 @@ name = "bcf_index_fdr_BND"
 description = "Index the FDR-controlled BND calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.BND.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.BND.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.BND.variants.log"
 
 [rules.environment]
@@ -339,7 +339,7 @@ name = "bcf_index_fdr_INV"
 description = "Index the FDR-controlled INV calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INV.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INV.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INV.variants.log"
 
 [rules.environment]
@@ -350,7 +350,7 @@ name = "bcf_index_fdr_DUP"
 description = "Index the FDR-controlled DUP calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DUP.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DUP.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DUP.variants.log"
 
 [rules.environment]
@@ -361,7 +361,7 @@ name = "bcf_index_fdr_REP"
 description = "Index the FDR-controlled REP calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.REP.variants.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.REP.variants.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/SRR702070_group/some_id/SRR702070_group.REP.variants.log"
 
 [rules.environment]
@@ -384,7 +384,7 @@ description = "Index the fusions callset (bcftools index v2.6.0 wrapper)"
 when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/{group}/{group}.fusions.0.bcf"]
 output = ["results/calls/varlociraptor/{group}/{group}.fusions.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/varlociraptor/{group}/{group}.fusions.0.log"
 
 [rules.environment]
@@ -435,7 +435,7 @@ description = "Index the FDR-controlled fusions BND calls (bcftools index v2.6.0
 when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
 input = ["results/calls/fdr-controlled/{group}/some_id/{group}.BND.fusions.bcf"]
 output = ["results/calls/fdr-controlled/{group}/some_id/{group}.BND.fusions.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/fdr-controlled/{group}/some_id/{group}.BND.fusions.log"
 
 [rules.environment]

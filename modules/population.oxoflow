@@ -89,7 +89,7 @@ description = "Index the db_annotated calls (bcftools index)"
 when = "config.population_db_activate || config.mutational_burden_activate"
 input = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf"]
 output = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/db_annotated/SRR702070_group/SRR702070_group.variants.0.log"
 
 [rules.environment]
@@ -102,7 +102,7 @@ description = "Index the cleaned population database (bcftools index)"
 when = "config.population_db_activate"
 input = ["results/population_db.cleaned.bcf"]
 output = ["results/population_db.cleaned.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/population_db.cleaned.log"
 
 [rules.environment]
@@ -136,7 +136,7 @@ description = "Index the population-filtered calls (bcftools index)"
 when = "config.population_db_activate"
 input = ["results/population/SRR702070_group.variants.filtered.bcf"]
 output = ["results/population/SRR702070_group.variants.filtered.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/population/SRR702070_group.variants.filtered.log"
 
 [rules.environment]

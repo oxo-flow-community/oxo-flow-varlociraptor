@@ -74,7 +74,7 @@ description = "Index the final FDR-controlled calls (bcftools index)"
 when = "config.mutational_signatures_activate"
 input = ["results/final-calls/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.bcf"]
 output = ["results/final-calls/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/final-calls/SRR702070_group.some_id.variants.log"
 
 [rules.environment]

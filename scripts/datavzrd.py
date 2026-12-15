@@ -10,7 +10,9 @@ VARIABLES.json carries the wrapper's `variables` dict (params, wildcards,
 input). Pandas DataFrames are encoded as {"columns": [...], "data": [...]}
 (plus optional "index") and rebuilt before yte processing, matching the
 upstream wrapper semantics (process_yaml with require_use_yte=True, then
-`datavzrd {processed} --output {output}`).
+`datavzrd {processed} --output {output} --overwrite-output`). `--overwrite-output`
+keeps reruns (`--rerun`) idempotent: datavzrd refuses a non-empty output
+directory without it.
 
 --spells-dir is optional (default empty). When set, every datavzrd `spell`
 url in the yte-rendered report that is a version pattern
@@ -274,7 +276,13 @@ def main():
                     )
 
             subprocess.run(
-                ["datavzrd", processed.name, "--output", args.output],
+                [
+                    "datavzrd",
+                    processed.name,
+                    "--output",
+                    args.output,
+                    "--overwrite-output",
+                ],
                 check=True,
                 stdout=open(args.log, "a"),
                 stderr=subprocess.STDOUT,
