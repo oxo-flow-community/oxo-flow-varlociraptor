@@ -47,9 +47,15 @@ output = [
     "results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf",
     "results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.stats.html",
 ]
+# --rerun safety: remove stale declared outputs first, pass --force_overwrite
+# (VEP refuses an existing --stats_file), and run under set -euo pipefail so
+# any VEP/bcftools failure stays nonzero while stderr is still captured in {log}.
 shell = """
-(bcftools view '{input[0]}' | \
+(set -euo pipefail
+rm -f {output[0]} {output[1]}
+bcftools view '{input[0]}' | \
  vep --everything --check_existing --vcf_info_field ANN --hgvsg --fork 4 \
+   --force_overwrite \
    --format vcf --vcf --offline --cache --dir_cache resources/vep/cache \
    --cache_version 111 --species homo_sapiens --assembly GRCh38 \
    --fasta {input[5]} --dir_plugins resources/vep/plugins \
@@ -98,7 +104,7 @@ name = "bcf_index_vep_annotated"
 description = "Index the VEP-annotated calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
 output = ["results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.log"
 
 [rules.environment]
@@ -119,7 +125,7 @@ description = "Index the selected annotated callset (bcftools index; fallback fo
 when = "!(config.population_db_activate || config.mutational_burden_activate)"
 input = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf"]
 output = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/db_annotated/SRR702070_group/SRR702070_group.variants.0.log"
 
 [rules.environment]

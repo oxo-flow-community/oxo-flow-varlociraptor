@@ -45,7 +45,7 @@ def main():
                     continue
                 targetpath = outdir / memberpath.relative_to(memberpath.parts[0])
                 if member.is_dir():
-                    targetpath.mkdir()
+                    targetpath.mkdir(parents=True, exist_ok=True)
                 else:
                     with open(targetpath, "wb") as out:
                         out.write(f.read(member.filename))

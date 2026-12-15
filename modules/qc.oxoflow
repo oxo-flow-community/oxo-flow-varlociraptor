@@ -121,8 +121,9 @@ input = [
 ]
 output = ["results/qc/multiqc/SRR702070_group.html"]
 target = true
+# --force overwrites the declared report on --rerun instead of writing _1.html.
 shell = """
-multiqc --exclude snippy --no-data-dir --outdir results/qc/multiqc \
+multiqc --force --exclude snippy --no-data-dir --outdir results/qc/multiqc \
   --filename SRR702070_group \
   {input[0]} {input[1]} {input[2]} {input[3]} 2> {log}
 """

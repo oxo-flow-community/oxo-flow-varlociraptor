@@ -225,7 +225,7 @@ name = "bcf_index_freebayes"
 description = "Index the sorted freebayes calls (bcftools index)"
 input = ["results/calls/varlociraptor/freebayes/SRR702070_group/SRR702070_group.0.bcf"]
 output = ["results/calls/varlociraptor/freebayes/SRR702070_group/SRR702070_group.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/calls/varlociraptor/freebayes.SRR702070_group.0.log"
 
 [rules.environment]
@@ -236,7 +236,7 @@ name = "bcf_index_delly"
 description = "Index the sorted delly calls (bcftools index)"
 input = ["results/calls/varlociraptor/delly/SRR702070_group/SRR702070_group.0.bcf"]
 output = ["results/calls/varlociraptor/delly/SRR702070_group/SRR702070_group.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/calls/varlociraptor/delly.SRR702070_group.0.log"
 
 [rules.environment]
@@ -335,7 +335,7 @@ description = "Index the sorted arriba calls (bcftools index)"
 when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/arriba/{group}/{group}.0.bcf"]
 output = ["results/calls/varlociraptor/arriba/{group}/{group}.0.bcf.csi"]
-shell = "bcftools index {input} 2> {log}"
+shell = "bcftools index -f {input} 2> {log}"
 log = "logs/bcf-index/calls/varlociraptor/arriba.{group}.0.log"
 
 [rules.environment]

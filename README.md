@@ -291,6 +291,7 @@ deliberate deviations:
 
 | upstream | port | reason |
 |---|---|---|
+| Snakemake removes/regenerates outputs on rerun; upstream wrappers pass no overwrite flags to VEP (`--stats_file`), `bcftools index`, `multiqc` or `datavzrd` | rerun-safe invocations: all three VEP annotate rules remove stale declared outputs, pass `--force_overwrite` and run under `set -euo pipefail`; every `bcftools index` passes `-f`; `multiqc` passes `--force`; `scripts/datavzrd.py` passes `--overwrite-output`; VEP plugin extraction creates existing dirs with `exist_ok=True` | oxo-flow `--rerun` re-executes rules without deleting declared outputs; without these guards VEP refuses an existing stats file, `bcftools index` refuses an existing `.csi`, MultiQC writes a suffixed `_N.html` instead of the declared report, and datavzrd refuses a non-empty output directory (observed in the 2026-12-15 rerun and host probes); clean first-run commands/results are unchanged apart from the explicit flags |
 | `scatter.calling(16)` (rules run 16x, once per scatter item) | single chunk, `scatteritem=0` | the port freezes `scatteritem=0`; `rbt vcf-split` with one output chunk writes the whole callset, so the chunk content is identical to upstream's 16 chunks gathered with `bcftools concat -a` before `control_fdr` (oxo-flow does have a scatter construct; it is not exercised because the port's single sample makes the split work-identical) |
 | rule outputs that are directories (VEP cache/plugins, oncoprint `label_sortings/`/`variant-oncoprints/` dirs) | directory + `.completed` marker file output | oxo-flow targets files, not directories |
 | scenario rendered at run time from `config/scenario.yaml` (yte template) | pre-rendered `resources/scenarios/SRR702070_group.yaml` for the default sample group; the template is kept verbatim at `config/scenario.yaml` | one scenario (purity 1.0) in the default path |
@@ -371,7 +372,19 @@ must not contradict the README live claim (a `live-verified` rating requires
 the verified commit `942a6dcd...` and `oxo-flow 0.35.1`, and the stale
 "last live bench run predates this refresh" sentence is forbidden), and the
 metadata compute requirement must match the declared 24-thread / 32 GB
-default-path cap. When vembrane is on PATH, `test/check_candidate_filter.py`
+default-path cap. `test/check_rerun_guards.py` parses every module rule shell
+and asserts the `--rerun` overwrite/fail-closed guards: all three VEP annotate
+rules carry `--force_overwrite`, stale declared-output cleanup and
+`set -euo pipefail`; every `bcftools index` invocation passes `-f`; `multiqc`
+passes `--force`; `scripts/datavzrd.py`'s real `subprocess.run` argv list
+contains `--output <out> --overwrite-output`; and `targetpath.mkdir` in
+`scripts/download_vep_plugins.py` uses `parents=True, exist_ok=True` (checked
+via AST, not docstring text). `test/test_rerun_guards.py` mutation-tests that
+checker by reverting the datavzrd argv flag (docstring mention kept) and the
+plugin extraction `mkdir` (earlier `outdir.mkdir` kept) in a temporary copy and
+requiring failure both times. The rendered default debug commands
+are also checked for the VEP, `bcftools index` and `multiqc` flags. When
+vembrane is on PATH, `test/check_candidate_filter.py`
 runs the configured expression on the upstream high/moderate/low fixture and
 asserts HIGH and MODERATE records survive; otherwise it reports a skip. CI
 runs the same script on every push.

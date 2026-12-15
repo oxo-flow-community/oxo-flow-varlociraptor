@@ -396,6 +396,21 @@ if grep -qF '64 CPUs' metadata.json; then
 fi
 echo "  README/metadata agree: frozen sample id, offline profile keys, live claim, VEP pairing, 24-thread cap"
 
+echo "==> rerun-idempotency guards"
+python3 -I test/check_rerun_guards.py
+python3 -I test/test_rerun_guards.py
+# Rendered default commands must carry the overwrite/fail-closed flags too
+# (source-module checks above already cover every rule, including gated ones).
+[ "$(grep -cF -- '--force_overwrite' /tmp/oxo-debug-$$.txt)" -eq 3 ] \
+    || { echo "rendered VEP commands: --force_overwrite count is not 3"; exit 1; }
+[ "$(grep -cF 'set -euo pipefail' /tmp/oxo-debug-$$.txt)" -eq 3 ] \
+    || { echo "rendered VEP commands: fail-closed shell count is not 3"; exit 1; }
+grep -qF 'multiqc --force ' /tmp/oxo-debug-$$.txt \
+    || { echo "rendered multiqc command missing --force"; exit 1; }
+grep -qF 'bcftools index -f ' /tmp/oxo-debug-$$.txt \
+    || { echo "rendered bcftools index command missing -f"; exit 1; }
+echo "  VEP overwrite+pipefail, bcftools index -f, multiqc --force, datavzrd overwrite-output"
+
 echo "==> candidate filter semantics (vembrane when available)"
 # Executes the configured expression on the upstream HIGH/MODERATE/LOW fixture;
 # the script reports a skip when vembrane is not installed (CI runner).
