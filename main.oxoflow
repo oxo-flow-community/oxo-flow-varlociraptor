@@ -61,6 +61,17 @@ delly_excluded_regions = ""
 # output/input arguments.
 pangenome_autoindex_mem = ""
 
+# Optional local directory of datavzrd spells for air-gapped hosts. Empty
+# (default) leaves datavzrd's online spell resolution unchanged (version
+# spell urls such as v1.6.0/stats/p-value are fetched from
+# github.com/datavzrd/datavzrd-spells at runtime). Set to a staged spells
+# tree laid out as <version>/<category>/<spell>/spell.yaml (e.g.
+# datavzrd_spells/v1.2.2/med/clin-sig/spell.yaml); scripts/datavzrd.py then
+# rewrites every rendered spell url to the matching local spell.yaml and
+# datavzrd reads the spell without network access. Relative paths resolve
+# from the workflow directory.
+datavzrd_spells_dir = ""
+
 # ---------------------------------------------------------------------------
 # Gated branch modules (all off by default; the default path is unchanged).
 # Each key maps to an upstream config section, see the module headers.

@@ -27,6 +27,10 @@
 #     port would need one rule per sample.
 #   * yte templating is driven by scripts/datavzrd.py with a pre-rendered
 #     variables JSON (datavzrd v9.18.1 wrapper semantics preserved).
+#   * datavzrd spells resolve from the local config.datavzrd_spells_dir tree
+#     when set (scripts/datavzrd.py rewrites rendered spell urls to staged
+#     spell.yaml paths before invoking datavzrd); empty keeps the online
+#     GitHub fetch.
 #   * event_desc/labels are the values of the "some_id" event in the upstream
 #     default config.
 
@@ -136,6 +140,7 @@ target = true
 shell = """
 python scripts/datavzrd.py resources/datavzrd/variant-calls-template.datavzrd.yaml \
   resources/datavzrd/variant-calls.variables.json \
+  --spells-dir "{config.datavzrd_spells_dir}" \
   --output results/datavzrd-report/all.some_id.variants.fdr-controlled --log {log}
 """
 log = "logs/datavzrd_report/all.some_id.log"
@@ -158,6 +163,7 @@ target = true
 shell = """
 python scripts/datavzrd.py resources/datavzrd/gene-coverage-template.datavzrd.yaml \
   resources/datavzrd/gene-coverage.variables.json \
+  --spells-dir "{config.datavzrd_spells_dir}" \
   --output results/datavzrd-report/SRR702070_group.coverage --log {log}
 """
 log = "logs/datavzrd_report/SRR702070_group.coverage.log"
@@ -205,6 +211,7 @@ target = true
 shell = """
 python scripts/datavzrd.py resources/datavzrd/fusion-calls-template.datavzrd.yaml \
   resources/datavzrd/fusion-calls.variables.json \
+  --spells-dir "{config.datavzrd_spells_dir}" \
   --output results/datavzrd-report/all.some_id.fusions.fdr-controlled --log {log}
 """
 log = "logs/datavzrd_report/all.some_id.fusions.log"
