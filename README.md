@@ -376,8 +376,13 @@ default-path cap. `test/check_rerun_guards.py` parses every module rule shell
 and asserts the `--rerun` overwrite/fail-closed guards: all three VEP annotate
 rules carry `--force_overwrite`, stale declared-output cleanup and
 `set -euo pipefail`; every `bcftools index` invocation passes `-f`; `multiqc`
-passes `--force`; `scripts/datavzrd.py` passes `--overwrite-output`; and VEP
-plugin extraction is directory-idempotent. The rendered default debug commands
+passes `--force`; `scripts/datavzrd.py`'s real `subprocess.run` argv list
+contains `--output <out> --overwrite-output`; and `targetpath.mkdir` in
+`scripts/download_vep_plugins.py` uses `parents=True, exist_ok=True` (checked
+via AST, not docstring text). `test/test_rerun_guards.py` mutation-tests that
+checker by reverting the datavzrd argv flag (docstring mention kept) and the
+plugin extraction `mkdir` (earlier `outdir.mkdir` kept) in a temporary copy and
+requiring failure both times. The rendered default debug commands
 are also checked for the VEP, `bcftools index` and `multiqc` flags. When
 vembrane is on PATH, `test/check_candidate_filter.py`
 runs the configured expression on the upstream high/moderate/low fixture and

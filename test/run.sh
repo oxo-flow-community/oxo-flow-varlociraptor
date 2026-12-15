@@ -398,6 +398,7 @@ echo "  README/metadata agree: frozen sample id, offline profile keys, live clai
 
 echo "==> rerun-idempotency guards"
 python3 -I test/check_rerun_guards.py
+python3 -I test/test_rerun_guards.py
 # Rendered default commands must carry the overwrite/fail-closed flags too
 # (source-module checks above already cover every rule, including gated ones).
 [ "$(grep -cF -- '--force_overwrite' /tmp/oxo-debug-$$.txt)" -eq 3 ] \
