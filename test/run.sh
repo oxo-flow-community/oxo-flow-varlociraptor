@@ -347,6 +347,55 @@ rm -f .atomize-test-tmp.oxoflow
 trap - EXIT
 echo "  atomize chain + atomized scatter/preprocess twins on; plain preprocess twin off"
 
+echo "==> docs/config drift guards"
+# Frozen single-sample contract: README must state the supported sample id and
+# group and the rename sweep (arbitrary [[sample_groups]] ids do not work).
+grep -qF 'The current port freezes the sample id `SRR702070` and' README.md \
+    || { echo "README: frozen single-sample contract missing"; exit 1; }
+grep -qF 'group name `SRR702070_group`' README.md \
+    || { echo "README: frozen sample group missing"; exit 1; }
+grep -qF 'An arbitrary' README.md \
+    || { echo "README: rename-sweep warning missing"; exit 1; }
+# Offline bench profile keys and arguments documented in README/config.
+for key in skip_ref_downloads skip_pangenome_autoindex delly_excluded_regions datavzrd_spells_dir; do
+    grep -qE "^${key} = " main.oxoflow \
+        || { echo "config key ${key} missing from main.oxoflow"; exit 1; }
+    grep -qF "\`${key}\`" README.md \
+        || { echo "README does not document ${key}"; exit 1; }
+done
+for arg in '--arg skip_ref_downloads=true' '--arg delly_excluded_regions=' \
+           '--arg skip_pangenome_autoindex=true' '--arg datavzrd_spells_dir='; do
+    grep -qF -- "$arg" README.md \
+        || { echo "README does not document profile arg ${arg}"; exit 1; }
+done
+grep -qF '32-thread / 300 GB' README.md \
+    || { echo "README: pre-built pangenome index job boundary missing"; exit 1; }
+# Metadata rating must not contradict the README live claim.
+rating=$(sed -n 's/^  "rating": "\([^"]*\)".*/\1/p' metadata.json)
+[ -n "$rating" ] || { echo "metadata.json: rating field missing"; exit 1; }
+if grep -qF 'The last live bench run predates this refresh' README.md; then
+    echo "README live claim contradicts metadata rating ${rating}"; exit 1
+fi
+if [ "$rating" = "live-verified" ]; then
+    grep -qF '942a6dcdc01344dab45da1543a61bdc9612b5980' README.md \
+        || { echo "README live claim: verified commit missing"; exit 1; }
+    grep -qF 'oxo-flow 0.35.1' README.md \
+        || { echo "README live claim: live engine 0.35.1 missing"; exit 1; }
+fi
+# VEP binary/cache pairing and the metadata compute cap stay aligned.
+grep -qF 'ensembl-vep=115.2' README.md \
+    || { echo "README: VEP 115.2 / release-111 cache note missing"; exit 1; }
+grep -qF 'release **111**' README.md \
+    || { echo "README: VEP cache release 111 note missing"; exit 1; }
+grep -qF 'up to 24 threads / 32 GB per rule' README.md \
+    || { echo "README: compute cap no longer 24 threads / 32 GB"; exit 1; }
+grep -qF 'up to 24 threads / 32 GB per rule' metadata.json \
+    || { echo "metadata.json: compute requirement disagrees with README"; exit 1; }
+if grep -qF '64 CPUs' metadata.json; then
+    echo "metadata.json: stale 64-CPU compute requirement"; exit 1
+fi
+echo "  README/metadata agree: frozen sample id, offline profile keys, live claim, VEP pairing, 24-thread cap"
+
 echo "==> candidate filter semantics (vembrane when available)"
 # Executes the configured expression on the upstream HIGH/MODERATE/LOW fixture;
 # the script reports a skip when vembrane is not installed (CI runner).

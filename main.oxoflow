@@ -22,7 +22,9 @@ description = "Small and structural variant calling with Varlociraptor (port of 
 [config]
 # Path to the raw paired-end FASTQs of the single sample (upstream
 # config/units.tsv points at absolute /projects/... paths; the port reads
-# from the repository fixtures instead).
+# from the repository fixtures instead). The port freezes sample id
+# SRR702070 and group name SRR702070_group in rule paths and shells; see
+# README "Requirements" for the rename sweep for other sample ids.
 reads_dir = "test/fixtures/raw"
 
 # Skip the ref:: download rules (genome, annotation, VEP cache/plugins,
@@ -239,7 +241,11 @@ varlociraptor_call_extra = ""
 
 # ---------------------------------------------------------------------------
 # Sample groups (upstream config/samples.tsv: SRR702070 -> SRR702070_group,
-# alias "tumor", platform ILLUMINA, purity 1.0, datatype dna, calling variants)
+# alias "tumor", platform ILLUMINA, purity 1.0, datatype dna, calling variants).
+# The port's default path is frozen to this one group (the sample id, group
+# name, scenario alias/purity and datavzrd sample metadata are literal in the
+# modules/resources; see README "Requirements" for the rename sweep); only the
+# calling metadata is consumed dynamically below.
 # ---------------------------------------------------------------------------
 [[sample_groups]]
 name = "SRR702070_group"
