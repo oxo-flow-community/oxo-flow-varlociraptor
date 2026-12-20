@@ -90,13 +90,14 @@ input = [
     "results/recal/SRR702070.bai",
 ]
 output = ["results/testcases/SRR702070_group/freebayes/{config.testcase_locus}/.completed"]
-shell = """
-mkdir -p $(dirname {output[0]}) && \
+shell = """(set -euo pipefail
+mkdir -p $(dirname {output[0]})
 varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
-  generic --obs tumor={input[0]} --scenario {input[1]} 2> {log} && \
+  generic --obs tumor={input[0]} --scenario {input[1]}
 touch {output[0]}
-"""
+test -f {output[0]}) 2> {log}"""
+
 log = "logs/varlociraptor/testcase/freebayes/SRR702070_group/{config.testcase_locus}.log"
 
 [rules.environment]
@@ -116,13 +117,14 @@ input = [
     "results/recal/SRR702070.bai",
 ]
 output = ["results/testcases/SRR702070_group/delly/{config.testcase_locus}/.completed"]
-shell = """
-mkdir -p $(dirname {output[0]}) && \
+shell = """(set -euo pipefail
+mkdir -p $(dirname {output[0]})
 varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
-  generic --obs tumor={input[0]} --scenario {input[1]} 2> {log} && \
+  generic --obs tumor={input[0]} --scenario {input[1]}
 touch {output[0]}
-"""
+test -f {output[0]}) 2> {log}"""
+
 log = "logs/varlociraptor/testcase/delly/SRR702070_group/{config.testcase_locus}.log"
 
 [rules.environment]

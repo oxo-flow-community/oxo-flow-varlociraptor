@@ -26,6 +26,11 @@
 #     default_known_fusions=True and the workflow's extra "-u -f ...".
 #     The wrapper's version probe and $CONDA_PREFIX/var/lib/arriba database
 #     paths are kept verbatim.
+#   * STAR index/alignment run for the RNA datatype path too
+#     (config.datatype == "rna" routes mapping there, mirroring upstream
+#     get_aligner) as well as when fusion_activate is on; the STAR index
+#     leaves genomeSAindexNbases at STAR's default (upstream wrapper does not
+#     override it; 2 would be wrong for a human-sized genome).
 #   * star_index outputs a directory upstream; the port writes a marker file
 #     (resources/star_genome/.genome_complete) after a successful run, and
 #     star_align consumes the marker (port convention, cf. ref::get_vep_cache).
@@ -48,24 +53,25 @@ name = "fusion"
 [[rules]]
 name = "star_index"
 description = "Generate the STAR genome index (STAR 2.7.11b genomeGenerate wrapper)"
-when = "config.fusion_activate"
+when = "config.datatype == \"rna\" || config.fusion_activate"
 input = [
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
     "resources/annotation.gtf",
 ]
 output = ["resources/star_genome/.genome_complete"]
 shell = """
-mkdir -p resources/star_genome && \
-tmpdir=$(mktemp -d) && \
-(STAR --runThreadN 4 --runMode genomeGenerate \
+set -euo pipefail
+mkdir -p resources/star_genome
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+STAR --runThreadN 4 --runMode genomeGenerate \
   --genomeFastaFiles resources/genome.dna.homo_sapiens.GRCh38.111.fasta \
   --sjdbOverhang 100 \
   --sjdbGTFfile resources/annotation.gtf \
-  --genomeSAindexNbases 2 \
   --outTmpDir "$tmpdir/STARtmp" \
-  --genomeDir resources/star_genome) 2> {log} && \
-rm -rf "$tmpdir" && \
+  --genomeDir resources/star_genome 2> {log}
 touch resources/star_genome/.genome_complete
+test -f resources/star_genome/.genome_complete
 """
 log = "logs/star_index_genome.log"
 
@@ -80,8 +86,8 @@ conda = "envs/star.yaml"
 # to stdout, ReadsPerGene is copied out of the tmpdir.
 [[rules]]
 name = "star_align"
-description = "Align reads with STAR for fusion detection (STAR 2.7.11b align wrapper)"
-when = "config.fusion_activate"
+description = "Align reads with STAR for RNA/fusion detection (STAR 2.7.11b align wrapper)"
+when = "config.datatype == \"rna\" || config.fusion_activate"
 input = [
     "results/merged/SRR702070_R1.fastq.gz",
     "results/merged/SRR702070_R2.fastq.gz",
@@ -93,8 +99,10 @@ output = [
     "results/mapped/star/SRR702070.ReadsPerGene.tsv",
 ]
 shell = """
-tmpdir=$(mktemp -d) && \
-(STAR --runThreadN 12 \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+STAR --runThreadN 12 \
   --genomeDir resources/star_genome \
   --readFilesIn results/merged/SRR702070_R1.fastq.gz results/merged/SRR702070_R2.fastq.gz \
   --readFilesCommand gunzip -c \
@@ -104,9 +112,10 @@ tmpdir=$(mktemp -d) && \
   --chimJunctionOverhangMin 10 --chimScoreMin 1 --chimScoreDropMax 30 --chimScoreJunctionNonGTAG 0 \
   --chimScoreSeparation 1 --alignSJstitchMismatchNmax 5 -1 5 5 --chimSegmentReadGapMax 3 \
   --outTmpDir "$tmpdir/STARtmp" --outFileNamePrefix "$tmpdir/" \
-  --outStd BAM_SortedByCoordinate > {output[0]}) 2> {log} && \
-cat "$tmpdir/ReadsPerGene.out.tab" > {output[1]} && \
-rm -rf "$tmpdir"
+  --outStd BAM_SortedByCoordinate > {output[0]} 2> {log}
+cat "$tmpdir/ReadsPerGene.out.tab" > {output[1]}
+test -s {output[0]}
+test -s {output[1]}
 """
 log = "logs/star/SRR702070.log"
 
@@ -133,7 +142,13 @@ output = [
     "results/arriba/SRR702070.fusions.discarded.tsv",
 ]
 shell = """
-arriba_vers=$(arriba -h | grep -e 'Arriba ' -e '^Version: ' | grep -om1 '[0-9.]\\+$') && \
+set -euo pipefail
+arriba_help=$(arriba -h 2>&1 || true)
+arriba_vers=$(printf '%s\\n' "$arriba_help" | awk '/^Version: / { print $2; exit }')
+if ! printf '%s\\n' "$arriba_vers" | grep -Eq '^[0-9]+(\\.[0-9]+)+$'; then
+  echo "could not determine Arriba version from arriba -h (got: ${arriba_vers:-empty})" >&2
+  exit 1
+fi
 arriba -x results/mapped/star/SRR702070.bam \
   -a resources/genome.dna.homo_sapiens.GRCh38.111.fasta \
   -g resources/annotation.gtf \
@@ -143,6 +158,8 @@ arriba -x results/mapped/star/SRR702070.bam \
   -O results/arriba/SRR702070.fusions.discarded.tsv \
   -u -f no_genomic_support,genomic_support,no_coverage,mismatches,homopolymer,low_entropy,duplicates,min_support \
   2> {log}
+test -s {output[0]}
+test -s {output[1]}
 """
 log = "logs/arriba/SRR702070.log"
 
@@ -190,11 +207,12 @@ description = "Sort the fusion candidate VCF (bcftools sort v1.21.0 wrapper)"
 when = "config.fusion_activate"
 input = ["results/candidate-calls/arriba/SRR702070/SRR702070.vcf"]
 output = ["results/candidate-calls/arriba/SRR702070/SRR702070.bcf"]
-shell = """
-tmpdir=$(mktemp -d) && \
-bcftools sort -m 8000M --output {output} --output-type b --temp-dir "$tmpdir" {input} 2> {log} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+bcftools sort -m 8000M --output {output} --output-type b --temp-dir "$tmpdir" {input}
+test -s {output}) 2> {log}"""
+
 log = "logs/bcf-sort/SRR702070/SRR702070.log"
 
 [rules.environment]

@@ -4,8 +4,10 @@ Port of the upstream workflow/scripts/transform_gene_regions.py (MIT,
 snakemake-workflows dna-seq-varlociraptor v6.10.0), adapted to argv:
   transform_gene_regions.py ANNOTATION.gtf --output GENE_ANNOTATION.bed --log LOG
 
-Only gene features on chromosomes 1-22, X and Y are kept; coordinates are
-1-based as in the upstream script.
+Only GTF `gene` features on chromosomes 1-22, X and Y are kept (no chr
+prefix; MT is excluded). The output is a 4-column BED (chromosome, 0-based
+start = GTF start - 1, GTF end, gene name or gene_id fallback), matching the
+upstream script verbatim; the start is therefore 0-based, not 1-based.
 """
 
 import argparse
@@ -35,8 +37,14 @@ def main():
                 continue
             start = str(int(line[3]) - 1)
             end = line[4]
-            desc = dict([x.split(" ") for x in line[8].split("; ")])
-            gene = desc.get("gene_name", desc["gene_id"])[1:-1]
+            attrs = {}
+            for item in line[8].strip().rstrip(";").split(";"):
+                item = item.strip()
+                if not item:
+                    continue
+                key, _, value = item.partition(" ")
+                attrs[key] = value.strip().strip('"')
+            gene = attrs.get("gene_name", attrs["gene_id"])
             print("\t".join([chromosome, start, end, gene]), file=out_file)
 
 

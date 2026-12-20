@@ -4,7 +4,10 @@
 # Rule map (upstream rule -> this module):
 #   merge_trimmed_fastqs       -> mapping::merge_trimmed_fastqs_{r1,r2}
 #                                 (no trimming configured -> raw passthrough)
-#   map_reads_vg               -> mapping::map_reads_vg      (vg giraffe v9.9.0 wrapper)
+#   map_reads_vg               -> mapping::map_reads_vg      (vg giraffe v9.9.0 wrapper;
+#                                 DNA only: datatype = "rna" routes to STAR)
+#   star_index / star_align    -> fusion::star_index / star_align (shared with the RNA
+#                                 datatype path: config.datatype == "rna" || fusion_activate)
 #   postprocess_vg_alignments  -> mapping::postprocess_vg_alignments
 #   sort_alignments            -> mapping::sort_alignments   (samtools sort v9.15.0 wrapper)
 #   bam_index                  -> mapping::bam_index_sorted  (samtools index v9.15.0 wrapper;
@@ -21,7 +24,8 @@
 #   recalibrate_base_qualities -> mapping::recalibrate_base_qualities[_rna]
 #                                 (three-way gate with consensus::recalibrate_base_qualities_consensus,
 #                                 mirroring upstream get_recalibrate_quality_input)
-#   apply_bqsr                 -> mapping::apply_bqsr[_rna]  (same three-way gate)
+#   apply_bqsr                 -> mapping::apply_bqsr[_rna|_primers] (same routing gate;
+#                                 primers_activate uses results/trimmed/{sample}.trimmed.bam)
 #
 # Deviations (details in README.md):
 #   * Fastq input paths come from config.reads_dir (upstream config/units.tsv
@@ -30,6 +34,9 @@
 #   * Read group is rendered with literal backslashes exactly as upstream.
 #   * apply_bqsr declares results/recal/{sample}.bam as protected_output
 #     (upstream `protected()`).
+#   * Thread literals in the vg/freebayes shells match the declared resources
+#     (24 threads declared, 24/23 used inside the tools) so a job never
+#     oversubscribes the scheduler allocation.
 #   * Upstream switches the mark_duplicates input/extra and the BQSR input via
 #     get_markduplicates_input/get_markduplicates_extra/get_recalibrate_quality_input;
 #     the port models each branch as duplicate rules with the same outputs and
@@ -44,24 +51,49 @@ name = "mapping"
 [[rules]]
 name = "merge_trimmed_fastqs_r1"
 description = "Merge (here: pass through) R1 reads into results/merged"
+when = "!config.trimming_activate"
 input = ["{config.reads_dir}/SRR702070_1.fastq.gz"]
 output = ["results/merged/SRR702070_R1.fastq.gz"]
-shell = "cat {input} > {output}"
+shell = "(set -euo pipefail; cat {input} > {output}; test -s {output}) 2> {log}"
+log = "logs/merged/SRR702070_R1.log"
+
+# ---- upstream rule: merge_trimmed_fastqs (R1, trimmed branch) ---------------
+[[rules]]
+name = "merge_trimmed_fastqs_r1_trimmed"
+description = "Pass fastp-trimmed R1 reads into results/merged"
+when = "config.trimming_activate"
+input = ["results/trimmed/SRR702070/lane1_R1.fastq.gz"]
+output = ["results/merged/SRR702070_R1.fastq.gz"]
+shell = "(set -euo pipefail; cat {input} > {output}; test -s {output}) 2> {log}"
+log = "logs/merged/SRR702070_R1.log"
 
 # ---- upstream rule: merge_trimmed_fastqs (R2) ------------------------------
 [[rules]]
 name = "merge_trimmed_fastqs_r2"
 description = "Merge (here: pass through) R2 reads into results/merged"
+when = "!config.trimming_activate"
 input = ["{config.reads_dir}/SRR702070_2.fastq.gz"]
 output = ["results/merged/SRR702070_R2.fastq.gz"]
-shell = "cat {input} > {output}"
+shell = "(set -euo pipefail; cat {input} > {output}; test -s {output}) 2> {log}"
+log = "logs/merged/SRR702070_R2.log"
+
+# ---- upstream rule: merge_trimmed_fastqs (R2, trimmed branch) ---------------
+[[rules]]
+name = "merge_trimmed_fastqs_r2_trimmed"
+description = "Pass fastp-trimmed R2 reads into results/merged"
+when = "config.trimming_activate"
+input = ["results/trimmed/SRR702070/lane1_R2.fastq.gz"]
+output = ["results/merged/SRR702070_R2.fastq.gz"]
+shell = "(set -euo pipefail; cat {input} > {output}; test -s {output}) 2> {log}"
+log = "logs/merged/SRR702070_R2.log"
 
 # ---- upstream rule: map_reads_vg ------------------------------------------
 # vg giraffe v9.9.0 wrapper, sorting none (64 threads, 63 for the BAM
 # conversion as upstream).
 [[rules]]
 name = "map_reads_vg"
-description = "Map reads to the HPRC v1.1 pangenome with vg giraffe (vg giraffe v9.9.0 wrapper)"
+description = "Map DNA reads to the HPRC v1.1 pangenome with vg giraffe (vg giraffe v9.9.0 wrapper)"
+when = "config.datatype != \"rna\" && !config.bwa_align_activate"
 input = [
     "resources/pangenome.homo_sapiens.GRCh38.dist",
     "resources/pangenome.homo_sapiens.GRCh38.shortread.withzip.min",
@@ -75,18 +107,19 @@ input = [
 ]
 output = ["results/mapped/vg/SRR702070.raw.bam"]
 shell = """
-(vg giraffe -p -t 64 -Z {input[7]} -f {input[5]} -f {input[6]} \
+(set -euo pipefail
+vg giraffe -p -t 24 -Z {input[7]} -f {input[5]} -f {input[6]} \
   --output-format BAM --ref-paths {input[8]} --parameter-preset default \
-  | samtools view --threads 63 -o {output} --output-fmt BAM) 2> {log}
+  | samtools view --threads 23 -o {output} --output-fmt BAM
+test -s {output}) 2> {log}
 """
 log = "logs/mapped/vg/SRR702070.log"
 
 [rules.resources]
-# scaled to the bench box (fleet launch cap --max-threads 24, 8-CPU compute
-# node) — the engine's run pre-flight refuses declared threads above the
-# cap, so 64 blocked every run before rule 1. Shell literals (vg giraffe
-# -t 64, samtools view --threads 63) keep upstream behaviour; the tool
-# simply oversubscribes the node at this data scale.
+# Scaled to the bench budget (fleet launch cap --max-threads 24, 8-CPU
+# compute node); the shell uses the same 24-way mapping / 23-way BAM
+# conversion budget instead of upstream's 64/63 so the job does not
+# oversubscribe its scheduler allocation.
 threads = 24
 
 [rules.environment]
@@ -96,17 +129,20 @@ conda = "envs/vg.yaml"
 [[rules]]
 name = "postprocess_vg_alignments"
 description = "Fix pangenome contig names, fixmate, and add the read group"
+when = "config.datatype != \"rna\" && !config.bwa_align_activate"
 input = ["results/mapped/vg/SRR702070.raw.bam"]
 output = ["results/mapped/vg/SRR702070.bam"]
 shell = """
+(set -euo pipefail
 # fresh-dir semantics: a failed attempt leaves a 0-byte output that the
 # engine treats as up-to-date (live: sort_alignments could not read the header)
 rm -f {output}
-(samtools view {input} -H | \
+samtools view {input} -H | \
  sed -E 's/(SN:GRCh38#0#chr)/SN:/; s/SN:M/SN:MT/' | \
  samtools reheader - {input} | \
  samtools fixmate - - | \
- samtools addreplacerg - -r "@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA") > {output} 2> {log}
+ samtools addreplacerg - -r "@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA" > {output}
+test -s {output}) 2> {log}
 """
 log = "logs/reheader/SRR702070.log"
 
@@ -117,13 +153,16 @@ conda = "envs/samtools.yaml"
 # samtools sort v9.15.0 wrapper (16 threads, 32000 MiB -> -m 1800M).
 [[rules]]
 name = "sort_alignments"
-description = "Coordinate-sort the mapped BAM (samtools sort v9.15.0 wrapper)"
+description = "Coordinate-sort the vg-mapped BAM (samtools sort v9.15.0 wrapper)"
+when = "config.datatype != \"rna\" && !config.bwa_align_activate"
 input = ["results/mapped/vg/SRR702070.bam"]
 output = ["results/mapped/vg/SRR702070.sorted.bam"]
 shell = """
-tmpdir=$(mktemp -d) && \
-samtools sort --threads 15 -o {output} --output-fmt BAM -m 1800M -T "$tmpdir/samtools_sort" {input} && \
-rm -rf "$tmpdir"
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+samtools sort --threads 15 -o {output} --output-fmt BAM -m 1800M -T "$tmpdir/samtools_sort" {input} 2> {log}
+test -s {output}
 """
 log = "logs/sort/vg/SRR702070.log"
 
@@ -134,6 +173,141 @@ memory = "32G"
 [rules.environment]
 conda = "envs/samtools.yaml"
 
+# ---- upstream rule: sort_alignments (STAR/RNA branch) -----------------------
+# Upstream get_aligner returns star for datatype=rna; STAR's wrapper emits a
+# coordinate-sorted BAM, then the generic sort_alignments rule receives
+# results/mapped/star/{sample}.bam. This twin keeps the vg rules unchanged.
+[[rules]]
+name = "sort_alignments_star"
+description = "Coordinate-sort the STAR-mapped RNA BAM (samtools sort v9.15.0 wrapper)"
+when = "config.datatype == \"rna\""
+input = ["results/mapped/star/SRR702070.bam"]
+output = ["results/mapped/star/SRR702070.sorted.bam"]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+samtools sort --threads 15 -o {output} --output-fmt BAM -m 1800M -T "$tmpdir/samtools_sort" {input} 2> {log}
+test -s {output}
+"""
+log = "logs/sort/star/SRR702070.log"
+
+[rules.resources]
+threads = 16
+memory = "32G"
+
+[rules.environment]
+conda = "envs/samtools.yaml"
+
+# ---- upstream rule: sort_alignments (bwa/linear branch) --------------------
+# Upstream get_aligner selects bwa when the pangenome is inactive (and STAR
+# for RNA); the port models the linear branch with config.bwa_align_activate.
+# The bwa mem output results/mapped/bwa/{sample}.bam feeds this sort twin.
+[[rules]]
+name = "sort_alignments_bwa"
+description = "Coordinate-sort the bwa-mapped BAM (samtools sort v9.15.0 wrapper)"
+when = "config.bwa_align_activate && config.datatype != \"rna\""
+input = ["results/mapped/bwa/SRR702070.bam"]
+output = ["results/mapped/bwa/SRR702070.sorted.bam"]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+samtools sort --threads 15 -o {output} --output-fmt BAM -m 1800M -T "$tmpdir/samtools_sort" {input} 2> {log}
+test -s {output}
+"""
+log = "logs/sort/bwa/SRR702070.log"
+
+[rules.resources]
+threads = 16
+memory = "32G"
+
+[rules.environment]
+conda = "envs/samtools.yaml"
+
+# ---- upstream rule: bam_index (sorted bwa bam, UMI branch) ------------------
+[[rules]]
+name = "bam_index_sorted_bwa"
+description = "Index the sorted bwa-mapped BAM (samtools index v9.15.0 wrapper)"
+when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read != \"\""
+input = ["results/mapped/bwa/SRR702070.sorted.bam"]
+output = ["results/mapped/bwa/SRR702070.sorted.bai"]
+shell = "samtools index {input} {output} 2> {log}"
+log = "logs/bam-index/bwa/SRR702070.log"
+
+[rules.environment]
+conda = "envs/samtools.yaml"
+
+[[rules]]
+name = "annotate_umis_bwa"
+description = "Extract UMIs into the BX tag on bwa-mapped reads (umi_tools group)"
+when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read != \"\""
+input = [
+    "results/mapped/bwa/SRR702070.sorted.bam",
+    "results/mapped/bwa/SRR702070.sorted.bai",
+]
+output = ["results/mapped/bwa/SRR702070.annotated.bam"]
+temporary = true
+shell = "(set -euo pipefail; umi_tools group -I {input[0]} --paired --umi-separator : --output-bam -S {output[0]} &> {log}; test -s {output[0]}) 2>> {log}"
+log = "logs/annotate_bam/bwa/SRR702070.log"
+
+[rules.environment]
+conda = "envs/umi_tools.yaml"
+
+[[rules]]
+name = "mark_duplicates_bwa"
+description = "Mark PCR duplicates on bwa-mapped DNA reads (picard MarkDuplicates)"
+when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read == \"\""
+input = ["results/mapped/bwa/SRR702070.sorted.bam"]
+output = [
+    "results/dedup/SRR702070.bam",
+    "results/qc/dedup/SRR702070.metrics.txt",
+]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+(picard MarkDuplicates -Xmx2100M -Djava.io.tmpdir="$tmpdir" \
+  --VALIDATION_STRINGENCY LENIENT --INPUT {input} --TMP_DIR "$tmpdir" \
+  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra}) 2> {log}
+test -s {output[0]}
+test -s {output[1]}
+"""
+log = "logs/picard/dedup/SRR702070.log"
+
+[rules.resources]
+memory = "3G"
+
+[rules.environment]
+conda = "envs/picard.yaml"
+
+[[rules]]
+name = "mark_duplicates_umi_bwa"
+description = "Mark PCR duplicates on bwa-mapped UMI-annotated reads (--BARCODE_TAG BX)"
+when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read != \"\""
+input = ["results/mapped/bwa/SRR702070.annotated.bam"]
+output = [
+    "results/dedup/SRR702070.bam",
+    "results/qc/dedup/SRR702070.metrics.txt",
+]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+(picard MarkDuplicates -Xmx2100M -Djava.io.tmpdir="$tmpdir" \
+  --VALIDATION_STRINGENCY LENIENT --INPUT {input} --TMP_DIR "$tmpdir" \
+  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra} --BARCODE_TAG BX) 2> {log}
+test -s {output[0]}
+test -s {output[1]}
+"""
+log = "logs/picard/dedup/SRR702070.log"
+
+[rules.resources]
+memory = "3G"
+
+[rules.environment]
+conda = "envs/picard.yaml"
+
 # ---- upstream rule: bam_index (sorted bam) ---------------------------------
 # samtools index v9.15.0 wrapper. Upstream `bam_index` has no ruleorder claim
 # on the sorted BAM, so annotate_umis (UMI branch) consumes a declared index
@@ -143,11 +317,23 @@ conda = "envs/samtools.yaml"
 [[rules]]
 name = "bam_index_sorted"
 description = "Index the sorted BAM (samtools index v9.15.0 wrapper)"
-when = "config.umi_read != \"\""
+when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read != \"\""
 input = ["results/mapped/vg/SRR702070.sorted.bam"]
 output = ["results/mapped/vg/SRR702070.sorted.bai"]
 shell = "samtools index {input} {output} 2> {log}"
 log = "logs/bam-index/SRR702070.log"
+
+[rules.environment]
+conda = "envs/samtools.yaml"
+
+[[rules]]
+name = "bam_index_sorted_star"
+description = "Index the sorted STAR-mapped RNA BAM (samtools index v9.15.0 wrapper)"
+when = "config.datatype == \"rna\" && config.umi_read != \"\""
+input = ["results/mapped/star/SRR702070.sorted.bam"]
+output = ["results/mapped/star/SRR702070.sorted.bai"]
+shell = "samtools index {input} {output} 2> {log}"
+log = "logs/bam-index/star/SRR702070.log"
 
 [rules.environment]
 conda = "envs/samtools.yaml"
@@ -163,15 +349,31 @@ conda = "envs/samtools.yaml"
 [[rules]]
 name = "annotate_umis"
 description = "Extract UMIs into the BX tag with umi_tools group (upstream mapping.smk annotate_umis)"
-when = "config.umi_read != \"\""
+when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read != \"\""
 input = [
     "results/mapped/vg/SRR702070.sorted.bam",
     "results/mapped/vg/SRR702070.sorted.bai",
 ]
 output = ["results/mapped/vg/SRR702070.annotated.bam"]
 temporary = true
-shell = "umi_tools group -I {input[0]} --paired --umi-separator : --output-bam -S {output[0]} &> {log}"
+shell = "(set -euo pipefail; umi_tools group -I {input[0]} --paired --umi-separator : --output-bam -S {output[0]} &> {log}; test -s {output[0]}) 2>> {log}"
 log = "logs/annotate_bam/vg/SRR702070.log"
+
+[rules.environment]
+conda = "envs/umi_tools.yaml"
+
+[[rules]]
+name = "annotate_umis_star"
+description = "Extract UMIs into the BX tag on STAR-mapped RNA reads (umi_tools group)"
+when = "config.datatype == \"rna\" && config.umi_read != \"\""
+input = [
+    "results/mapped/star/SRR702070.sorted.bam",
+    "results/mapped/star/SRR702070.sorted.bai",
+]
+output = ["results/mapped/star/SRR702070.annotated.bam"]
+temporary = true
+shell = "(set -euo pipefail; umi_tools group -I {input[0]} --paired --umi-separator : --output-bam -S {output[0]} &> {log}; test -s {output[0]}) 2>> {log}"
+log = "logs/annotate_bam/star/SRR702070.log"
 
 [rules.environment]
 conda = "envs/umi_tools.yaml"
@@ -187,18 +389,48 @@ conda = "envs/umi_tools.yaml"
 [[rules]]
 name = "mark_duplicates"
 description = "Mark PCR duplicates with picard MarkDuplicates (markduplicates v2.5.0 wrapper)"
-when = "config.umi_read == \"\""
+when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read == \"\""
 input = ["results/mapped/vg/SRR702070.sorted.bam"]
 output = [
     "results/dedup/SRR702070.bam",
     "results/qc/dedup/SRR702070.metrics.txt",
 ]
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (picard MarkDuplicates -Xmx2100M -Djava.io.tmpdir="$tmpdir" \
   --VALIDATION_STRINGENCY LENIENT --INPUT {input} --TMP_DIR "$tmpdir" \
-  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra}) 2> {log} && \
-rm -rf "$tmpdir"
+  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra}) 2> {log}
+test -s {output[0]}
+test -s {output[1]}
+"""
+log = "logs/picard/dedup/SRR702070.log"
+
+[rules.resources]
+memory = "3G"
+
+[rules.environment]
+conda = "envs/picard.yaml"
+
+[[rules]]
+name = "mark_duplicates_star"
+description = "Mark PCR duplicates with picard MarkDuplicates on STAR-mapped RNA reads"
+when = "config.datatype == \"rna\" && config.umi_read == \"\""
+input = ["results/mapped/star/SRR702070.sorted.bam"]
+output = [
+    "results/dedup/SRR702070.bam",
+    "results/qc/dedup/SRR702070.metrics.txt",
+]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+(picard MarkDuplicates -Xmx2100M -Djava.io.tmpdir="$tmpdir" \
+  --VALIDATION_STRINGENCY LENIENT --INPUT {input} --TMP_DIR "$tmpdir" \
+  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra}) 2> {log}
+test -s {output[0]}
+test -s {output[1]}
 """
 log = "logs/picard/dedup/SRR702070.log"
 
@@ -216,18 +448,48 @@ conda = "envs/picard.yaml"
 [[rules]]
 name = "mark_duplicates_umi"
 description = "Mark PCR duplicates with picard MarkDuplicates on the UMI-annotated BAM (--BARCODE_TAG BX)"
-when = "config.umi_read != \"\""
+when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read != \"\""
 input = ["results/mapped/vg/SRR702070.annotated.bam"]
 output = [
     "results/dedup/SRR702070.bam",
     "results/qc/dedup/SRR702070.metrics.txt",
 ]
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (picard MarkDuplicates -Xmx2100M -Djava.io.tmpdir="$tmpdir" \
   --VALIDATION_STRINGENCY LENIENT --INPUT {input} --TMP_DIR "$tmpdir" \
-  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra} --BARCODE_TAG BX) 2> {log} && \
-rm -rf "$tmpdir"
+  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra} --BARCODE_TAG BX) 2> {log}
+test -s {output[0]}
+test -s {output[1]}
+"""
+log = "logs/picard/dedup/SRR702070.log"
+
+[rules.resources]
+memory = "3G"
+
+[rules.environment]
+conda = "envs/picard.yaml"
+
+[[rules]]
+name = "mark_duplicates_umi_star"
+description = "Mark PCR duplicates on STAR-mapped UMI-annotated RNA reads (--BARCODE_TAG BX)"
+when = "config.datatype == \"rna\" && config.umi_read != \"\""
+input = ["results/mapped/star/SRR702070.annotated.bam"]
+output = [
+    "results/dedup/SRR702070.bam",
+    "results/qc/dedup/SRR702070.metrics.txt",
+]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+(picard MarkDuplicates -Xmx2100M -Djava.io.tmpdir="$tmpdir" \
+  --VALIDATION_STRINGENCY LENIENT --INPUT {input} --TMP_DIR "$tmpdir" \
+  --OUTPUT {output[0]} --METRICS_FILE {output[1]} {config.markduplicates_extra} --BARCODE_TAG BX) 2> {log}
+test -s {output[0]}
+test -s {output[1]}
 """
 log = "logs/picard/dedup/SRR702070.log"
 
@@ -267,11 +529,13 @@ input = [
 output = ["results/split/SRR702070.bam"]
 temporary = true
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (gatk --java-options '-Xmx716M -Djava.io.tmpdir='"$tmpdir" SplitNCigarReads \
   --reference {input[1]} --input {input[0]} --tmp-dir "$tmpdir" \
-  --output {output[0]}) 2> {log} && \
-rm -rf "$tmpdir"
+  --output {output[0]}) 2> {log}
+test -s {output[0]}
 """
 log = "logs/gatk/splitNCIGARreads/SRR702070.log"
 
@@ -309,7 +573,7 @@ conda = "envs/samtools.yaml"
 [[rules]]
 name = "recalibrate_base_qualities"
 description = "Build the BQSR recalibration table (baserecalibratorspark v1.25.0 wrapper)"
-when = "config.datatype != \"rna\" && !config.consensus_activate"
+when = "config.datatype != \"rna\" && !config.consensus_activate && !config.primers_activate"
 input = [
     "results/dedup/SRR702070.bam",
     "results/dedup/SRR702070.bai",
@@ -321,12 +585,14 @@ input = [
 ]
 output = ["results/recal/SRR702070.grp"]
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (gatk --java-options '-Xmx819M -Djava.io.tmpdir='"$tmpdir" BaseRecalibratorSpark \
   --input {input[0]} --reference {input[2]} --tmp-dir "$tmpdir" \
   --output {output} --known-sites {input[5]} \
-  -- --spark-runner LOCAL --spark-master local[8]) 2> {log} && \
-rm -rf "$tmpdir"
+  -- --spark-runner LOCAL --spark-master local[8]) 2> {log}
+test -s {output}
 """
 log = "logs/gatk/baserecalibrator/SRR702070.log"
 
@@ -357,14 +623,53 @@ input = [
 ]
 output = ["results/recal/SRR702070.grp"]
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (gatk --java-options '-Xmx819M -Djava.io.tmpdir='"$tmpdir" BaseRecalibratorSpark \
   --input {input[0]} --reference {input[2]} --tmp-dir "$tmpdir" \
   --output {output} --known-sites {input[5]} \
-  -- --spark-runner LOCAL --spark-master local[8]) 2> {log} && \
-rm -rf "$tmpdir"
+  -- --spark-runner LOCAL --spark-master local[8]) 2> {log}
+test -s {output}
 """
 log = "logs/gatk/baserecalibrator/SRR702070.log"
+
+[rules.resources]
+threads = 8
+memory = "1G"
+
+[rules.environment]
+conda = "envs/gatk.yaml"
+
+# ---- upstream rule: recalibrate_base_qualities (primer-trimmed twin) --------
+# get_consensus_input selects results/trimmed/{sample}.trimmed.bam when
+# primers are active (and RNA/consensus branches are off); this twin keeps
+# the primer-trimmed BAM wired into the BQSR chain.
+[[rules]]
+name = "recalibrate_base_qualities_primers"
+description = "Build the BQSR recalibration table from the primer-trimmed BAM (baserecalibratorspark)"
+when = "config.datatype != \"rna\" && !config.consensus_activate && config.primers_activate"
+input = [
+    "results/trimmed/SRR702070.trimmed.bam",
+    "results/trimmed/SRR702070.trimmed.bai",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.dict",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
+    "resources/variation.noiupac.vcf.gz",
+    "resources/variation.noiupac.vcf.gz.tbi",
+]
+output = ["results/recal/SRR702070.grp"]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+(gatk --java-options '-Xmx819M -Djava.io.tmpdir='"$tmpdir" BaseRecalibratorSpark \
+  --input {input[0]} --reference {input[2]} --tmp-dir "$tmpdir" \
+  --output {output} --known-sites {input[5]} \
+  -- --spark-runner LOCAL --spark-master local[8]) 2> {log}
+test -s {output}
+"""
+log = "logs/gatk/baserecalibrator/SRR702070.primers.log"
 
 [rules.resources]
 threads = 8
@@ -381,7 +686,7 @@ conda = "envs/gatk.yaml"
 [[rules]]
 name = "apply_bqsr"
 description = "Apply BQSR with GATK ApplyBQSR (applybqsr v2.3.2 wrapper)"
-when = "config.datatype != \"rna\" && !config.consensus_activate"
+when = "config.datatype != \"rna\" && !config.consensus_activate && !config.primers_activate"
 input = [
     "results/dedup/SRR702070.bam",
     "results/dedup/SRR702070.bai",
@@ -396,11 +701,13 @@ output = [
 ]
 protected_output = ["results/recal/SRR702070.bam"]
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (gatk --java-options '-Xmx164M -Djava.io.tmpdir='"$tmpdir" ApplyBQSR \
   --input {input[0]} --bqsr-recal-file {input[5]} --reference {input[2]} \
-  --tmp-dir "$tmpdir" --output {output[0]}) 2> {log} && \
-rm -rf "$tmpdir"
+  --tmp-dir "$tmpdir" --output {output[0]}) 2> {log}
+test -s {output[0]}
 """
 log = "logs/gatk/gatk_applybqsr/SRR702070.log"
 
@@ -430,13 +737,47 @@ output = [
 ]
 protected_output = ["results/recal/SRR702070.bam"]
 shell = """
-tmpdir=$(mktemp -d) && \
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
 (gatk --java-options '-Xmx164M -Djava.io.tmpdir='"$tmpdir" ApplyBQSR \
   --input {input[0]} --bqsr-recal-file {input[5]} --reference {input[2]} \
-  --tmp-dir "$tmpdir" --output {output[0]}) 2> {log} && \
-rm -rf "$tmpdir"
+  --tmp-dir "$tmpdir" --output {output[0]}) 2> {log}
+test -s {output[0]}
 """
 log = "logs/gatk/gatk_applybqsr/SRR702070.log"
+
+[rules.environment]
+conda = "envs/gatk.yaml"
+
+# ---- upstream rule: apply_bqsr (primer-trimmed twin) ------------------------
+[[rules]]
+name = "apply_bqsr_primers"
+description = "Apply BQSR to the primer-trimmed BAM with GATK ApplyBQSR"
+when = "config.datatype != \"rna\" && !config.consensus_activate && config.primers_activate"
+input = [
+    "results/trimmed/SRR702070.trimmed.bam",
+    "results/trimmed/SRR702070.trimmed.bai",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.dict",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
+    "results/recal/SRR702070.grp",
+]
+output = [
+    "results/recal/SRR702070.bam",
+    "results/recal/SRR702070.bai",
+]
+protected_output = ["results/recal/SRR702070.bam"]
+shell = """
+set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+(gatk --java-options '-Xmx164M -Djava.io.tmpdir='"$tmpdir" ApplyBQSR \
+  --input {input[0]} --bqsr-recal-file {input[5]} --reference {input[2]} \
+  --tmp-dir "$tmpdir" --output {output[0]}) 2> {log}
+test -s {output[0]}
+"""
+log = "logs/gatk/gatk_applybqsr/SRR702070.primers.log"
 
 [rules.environment]
 conda = "envs/gatk.yaml"

@@ -84,11 +84,12 @@ input = [
     "resources/variation.vcf.gz.tbi",
 ]
 output = ["results/calls/db_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
-shell = """
-(bcftools view --threads 4 {input[0]} \
+shell = """(set -euo pipefail
+bcftools view --threads 4 {input[0]} \
  | SnpSift annotate -name 'known_' resources/variation.vcf.gz /dev/stdin \
- | bcftools view --threads 4 -Ob > {output}) 2> {log}
-"""
+ | bcftools view --threads 4 -Ob > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/annotate-vcfs/SRR702070_group/SRR702070_group.variants.0.log"
 
 [rules.resources]
@@ -141,7 +142,10 @@ description = "Annotate calls with Drug-Gene Interaction Database entries (rbt v
 when = "config.dgidb_activate"
 input = ["results/calls/db_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
 output = ["results/calls/dgidb_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
-shell = "(rbt vcf-annotate-dgidb {input[0]} -s DrugBank > {output}) 2> {log}"
+shell = """(set -euo pipefail
+rbt vcf-annotate-dgidb {input[0]} -s DrugBank > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/annotate-dgidb/SRR702070_group/SRR702070_group.variants.log"
 
 [rules.environment]

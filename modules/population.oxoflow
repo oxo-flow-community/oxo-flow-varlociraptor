@@ -115,15 +115,16 @@ description = "FDR-control the annotated calls against the population database (
 when = "config.population_db_activate"
 input = ["results/final-calls/SRR702070_group/SRR702070_group.variants.annotated.bcf"]
 output = ["results/population/SRR702070_group.variants.filtered.bcf"]
-shell = """
+shell = """(set -euo pipefail
 varlociraptor filter-calls control-fdr --mode local-smart {input} \
   --events $(echo {config.population_db_events} | tr ',' ' ') \
   --fdr {config.population_db_fdr} | \
   bcftools view --samples {config.population_db_alias} | \
   bcftools annotate --remove ^INFO/SVLEN,INFO/SVTYPE,INFO/MATEID,INFO/END,INFO/CIPOS,INFO/CIEND,^FORMAT/AF | \
   bcftools reheader -s <(echo 'SRR702070_group') | \
-  bcftools view -Ou > {output} 2> {log}
-"""
+  bcftools view -Ou > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/population/SRR702070_group.filter.log"
 
 [rules.environment]
@@ -148,6 +149,7 @@ conda = "envs/bcftools.yaml"
 name = "population_db_update"
 description = "Merge population-filtered calls into the population database (bcftools merge -m none)"
 when = "config.population_db_activate"
+target = true
 input = [
     "results/population_db.cleaned.bcf",
     "results/population_db.cleaned.bcf.csi",
