@@ -40,13 +40,15 @@ output = [
     "results/qc/fastqc/SRR702070/lane1.fq1.html",
     "results/qc/fastqc/SRR702070/lane1.fq1_fastqc.zip",
 ]
-shell = """
-tmpdir=$(mktemp -d) && \
-fastqc --threads 1 --memory 1024 --outdir "$tmpdir" {input} && \
-mv "$tmpdir"/SRR702070_1_fastqc.html results/qc/fastqc/SRR702070/lane1.fq1.html && \
-mv "$tmpdir"/SRR702070_1_fastqc.zip results/qc/fastqc/SRR702070/lane1.fq1_fastqc.zip && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+fastqc --threads 1 --memory 1024 --outdir "$tmpdir" {input}
+mv "$tmpdir"/SRR702070_1_fastqc.html results/qc/fastqc/SRR702070/lane1.fq1.html
+mv "$tmpdir"/SRR702070_1_fastqc.zip results/qc/fastqc/SRR702070/lane1.fq1_fastqc.zip
+test -s results/qc/fastqc/SRR702070/lane1.fq1.html
+test -s results/qc/fastqc/SRR702070/lane1.fq1_fastqc.zip) 2> {log}"""
+
 log = "logs/fastqc/SRR702070/lane1.fq1.log"
 
 [rules.resources]
@@ -65,13 +67,15 @@ output = [
     "results/qc/fastqc/SRR702070/lane1.fq2.html",
     "results/qc/fastqc/SRR702070/lane1.fq2_fastqc.zip",
 ]
-shell = """
-tmpdir=$(mktemp -d) && \
-fastqc --threads 1 --memory 1024 --outdir "$tmpdir" {input} && \
-mv "$tmpdir"/SRR702070_2_fastqc.html results/qc/fastqc/SRR702070/lane1.fq2.html && \
-mv "$tmpdir"/SRR702070_2_fastqc.zip results/qc/fastqc/SRR702070/lane1.fq2_fastqc.zip && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+fastqc --threads 1 --memory 1024 --outdir "$tmpdir" {input}
+mv "$tmpdir"/SRR702070_2_fastqc.html results/qc/fastqc/SRR702070/lane1.fq2.html
+mv "$tmpdir"/SRR702070_2_fastqc.zip results/qc/fastqc/SRR702070/lane1.fq2_fastqc.zip
+test -s results/qc/fastqc/SRR702070/lane1.fq2.html
+test -s results/qc/fastqc/SRR702070/lane1.fq2_fastqc.zip) 2> {log}"""
+
 log = "logs/fastqc/SRR702070/lane1.fq2.log"
 
 [rules.resources]
@@ -122,11 +126,12 @@ input = [
 output = ["results/qc/multiqc/SRR702070_group.html"]
 target = true
 # --force overwrites the declared report on --rerun instead of writing _1.html.
-shell = """
+shell = """(set -euo pipefail
 multiqc --force --exclude snippy --no-data-dir --outdir results/qc/multiqc \
   --filename SRR702070_group \
-  {input[0]} {input[1]} {input[2]} {input[3]} 2> {log}
-"""
+  {input[0]} {input[1]} {input[2]} {input[3]}
+test -s {output}) 2> {log}"""
+
 log = "logs/multiqc/SRR702070_group.log"
 
 [rules.environment]

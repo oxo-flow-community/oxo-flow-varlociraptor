@@ -151,11 +151,12 @@ input = [
     "results/scenarios/SRR702070_group.yaml",
 ]
 output = ["results/calls/varlociraptor/freebayes/SRR702070_group/SRR702070_group.0.unsorted.bcf"]
-shell = """
-(varlociraptor call variants generic \
+shell = """(set -euo pipefail
+varlociraptor call variants generic \
   --obs tumor=results/observations/freebayes/SRR702070_group/SRR702070.0.bcf \
-  --scenario {input[1]} > {output}) 2> {log}
-"""
+  --scenario {input[1]} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/varlociraptor/call/freebayes/SRR702070_group/SRR702070_group.0.log"
 
 [rules.environment]
@@ -170,11 +171,12 @@ input = [
     "results/scenarios/SRR702070_group.yaml",
 ]
 output = ["results/calls/varlociraptor/delly/SRR702070_group/SRR702070_group.0.unsorted.bcf"]
-shell = """
-(varlociraptor call variants generic \
+shell = """(set -euo pipefail
+varlociraptor call variants generic \
   --obs tumor=results/observations/delly/SRR702070_group/SRR702070.0.bcf \
-  --scenario {input[1]} > {output}) 2> {log}
-"""
+  --scenario {input[1]} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/varlociraptor/call/delly/SRR702070_group/SRR702070_group.0.log"
 
 [rules.environment]
@@ -187,11 +189,12 @@ name = "sort_calls_freebayes"
 description = "Coordinate-sort the freebayes calls (bcftools sort v2.6.0 wrapper)"
 input = ["results/calls/varlociraptor/freebayes/SRR702070_group/SRR702070_group.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/freebayes/SRR702070_group/SRR702070_group.0.bcf"]
-shell = """
-tmpdir=$(mktemp -d) && \
-bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+test -s {output}) 2> {log}"""
+
 log = "logs/bcf-sort/SRR702070_group/SRR702070_group.freebayes.0.log"
 
 [rules.resources]
@@ -206,11 +209,12 @@ name = "sort_calls_delly"
 description = "Coordinate-sort the delly calls (bcftools sort v2.6.0 wrapper)"
 input = ["results/calls/varlociraptor/delly/SRR702070_group/SRR702070_group.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/delly/SRR702070_group/SRR702070_group.0.bcf"]
-shell = """
-tmpdir=$(mktemp -d) && \
-bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+test -s {output}) 2> {log}"""
+
 log = "logs/bcf-sort/SRR702070_group/SRR702070_group.delly.0.log"
 
 [rules.resources]
@@ -298,11 +302,12 @@ input = [
     "results/scenarios/{group}.yaml",
 ]
 output = ["results/calls/varlociraptor/arriba/{group}/{group}.0.unsorted.bcf"]
-shell = """
-(varlociraptor call variants --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER generic \
+shell = """(set -euo pipefail
+varlociraptor call variants --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER generic \
   --obs tumor=results/observations/arriba/{group}/{sample}.0.bcf \
-  --scenario {input[1]} > {output}) 2> {log}
-"""
+  --scenario {input[1]} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/varlociraptor/call/arriba/{group}/{group}.0.log"
 
 [rules.environment]
@@ -315,11 +320,12 @@ description = "Coordinate-sort the arriba calls (bcftools sort v2.6.0 wrapper)"
 when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/arriba/{group}/{group}.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/arriba/{group}/{group}.0.bcf"]
-shell = """
-tmpdir=$(mktemp -d) && \
-bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+test -s {output}) 2> {log}"""
+
 log = "logs/bcf-sort/{group}/{group}.arriba.0.log"
 
 [rules.resources]

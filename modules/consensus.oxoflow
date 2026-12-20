@@ -33,10 +33,13 @@
 #   * map_consensus_reads freezes read_type (pe|se) into two rules; the
 #     upstream wildcard_constraints are gone with the wildcard.
 #   * The bwa index inputs are the port's mapping_bwa::bwa_index outputs
-#     (resources/genome.dna.homo_sapiens.GRCh38.111.*), gated on
-#     config.bwa_align_activate || config.primers_activate upstream but
-#     consumed here unconditionally — activating consensus requires the bwa
-#     index (upstream resolves it via rules.bwa_index output the same way).
+#     (resources/genome.dna.homo_sapiens.GRCh38.111.fasta.*), gated on
+#     config.bwa_align_activate || config.primers_activate ||
+#     config.consensus_activate upstream but consumed here — activating
+#     consensus requires the bwa index (upstream resolves it via
+#     rules.bwa_index output the same way).
+#   * calc_consensus_reads has a primer-trimmed input twin when primers are
+#     active (upstream get_consensus_input selects results/trimmed before dedup).
 #   * Upstream mark_duplicates gains --TAG_DUPLICATE_SET_MEMBERS true when
 #     calc_consensus_reads is active (get_markduplicates_extra); the port
 #     exposes this as config key markduplicates_extra ("" by default, set to
@@ -54,7 +57,7 @@ name = "consensus"
 [[rules]]
 name = "calc_consensus_reads"
 description = "Collapse dedup reads to fragment-consensus reads (rbt collapse-reads-to-fragments)"
-when = "config.consensus_activate"
+when = "config.consensus_activate && !config.primers_activate"
 input = ["results/dedup/SRR702070.bam"]
 output = [
     "results/consensus/fastq/SRR702070.1.fq",
@@ -62,8 +65,34 @@ output = [
     "results/consensus/fastq/SRR702070.se.fq",
     "results/consensus/SRR702070.skipped.bam",
 ]
-shell = "rbt collapse-reads-to-fragments bam {input[0]} {output[0]} {output[1]} {output[2]} {output[3]} &> {log}"
+shell = """(set -euo pipefail
+rbt collapse-reads-to-fragments bam {input[0]} {output[0]} {output[1]} {output[2]} {output[3]}
+for f in {output[0]} {output[1]} {output[2]} {output[3]}; do test -f "$f"; done) &> {log}"""
+
 log = "logs/consensus/SRR702070.log"
+
+[rules.environment]
+conda = "envs/rbt.yaml"
+
+# ---- upstream rule: calc_consensus_reads (primer-trimmed input) -------------
+# Upstream calc_consensus_reads consumes get_consensus_input, which returns
+# results/trimmed/{sample}.trimmed.bam when primers are active; this twin
+# preserves that wiring when primers_activate and consensus_activate are both on.
+[[rules]]
+name = "calc_consensus_reads_primers"
+description = "Collapse primer-trimmed reads to fragment-consensus reads (rbt collapse-reads-to-fragments)"
+when = "config.consensus_activate && config.primers_activate"
+input = ["results/trimmed/SRR702070.trimmed.bam"]
+output = [
+    "results/consensus/fastq/SRR702070.1.fq",
+    "results/consensus/fastq/SRR702070.2.fq",
+    "results/consensus/fastq/SRR702070.se.fq",
+    "results/consensus/SRR702070.skipped.bam",
+]
+shell = """(set -euo pipefail
+rbt collapse-reads-to-fragments bam {input[0]} {output[0]} {output[1]} {output[2]} {output[3]}
+for f in {output[0]} {output[1]} {output[2]} {output[3]}; do test -f "$f"; done) &> {log}"""
+log = "logs/consensus/SRR702070.primers.log"
 
 [rules.environment]
 conda = "envs/rbt.yaml"
@@ -78,20 +107,21 @@ when = "config.consensus_activate"
 input = [
     "results/consensus/fastq/SRR702070.1.fq",
     "results/consensus/fastq/SRR702070.2.fq",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.amb",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.ann",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.bwt",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.pac",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.sa",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.amb",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.ann",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.bwt",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.pac",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.sa",
 ]
 output = ["results/consensus/SRR702070.consensus.pe.mapped.bam"]
-shell = """
-tmpdir=$(mktemp -d) && \
-(bwa mem -t 8 -C -R '@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA' \
-  resources/genome.dna.homo_sapiens.GRCh38.111 {input[0]} {input[1]} \
-  | samtools sort --threads 7 -T "$tmpdir/bwa_sort" -o {output}) 2> {log} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+bwa mem -t 8 -C -R '@RG\tID:SRR702070\tSM:SRR702070\tPL:ILLUMINA' \
+  resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} {input[1]} \
+  | samtools sort --threads 7 -T "$tmpdir/bwa_sort" -o {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/bwa_mem/SRR702070.pe.consensus.log"
 
 [rules.resources]
@@ -107,20 +137,21 @@ description = "Map consensus single-end reads to the linear reference (bwa mem v
 when = "config.consensus_activate"
 input = [
     "results/consensus/fastq/SRR702070.se.fq",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.amb",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.ann",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.bwt",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.pac",
-    "resources/genome.dna.homo_sapiens.GRCh38.111.sa",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.amb",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.ann",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.bwt",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.pac",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.sa",
 ]
 output = ["results/consensus/SRR702070.consensus.se.mapped.bam"]
-shell = """
-tmpdir=$(mktemp -d) && \
-(bwa mem -t 8 -C -R '@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA' \
-  resources/genome.dna.homo_sapiens.GRCh38.111 {input[0]} \
-  | samtools sort --threads 7 -T "$tmpdir/bwa_sort" -o {output}) 2> {log} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+bwa mem -t 8 -C -R '@RG\tID:SRR702070\tSM:SRR702070\tPL:ILLUMINA' \
+  resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} \
+  | samtools sort --threads 7 -T "$tmpdir/bwa_sort" -o {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/bwa_mem/SRR702070.se.consensus.log"
 
 [rules.resources]
@@ -141,7 +172,10 @@ input = [
     "results/consensus/SRR702070.consensus.pe.mapped.bam",
 ]
 output = ["results/consensus/SRR702070.merged.bam"]
-shell = "samtools merge --threads 7 -o {output} {input[0]} {input[1]} {input[2]} 2> {log}"
+shell = """(set -euo pipefail
+samtools merge --threads 7 -o {output} {input[0]} {input[1]} {input[2]}
+test -s {output}) 2> {log}"""
+
 log = "logs/samtools_merge/SRR702070.log"
 
 [rules.resources]
@@ -158,11 +192,12 @@ description = "Coordinate-sort the merged consensus BAM (samtools sort v9.15.0 w
 when = "config.consensus_activate"
 input = ["results/consensus/SRR702070.merged.bam"]
 output = ["results/consensus/SRR702070.bam"]
-shell = """
-tmpdir=$(mktemp -d) && \
-samtools sort --threads 15 -o {output} --output-fmt BAM -m 3600M -T "$tmpdir/samtools_sort" {input} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+samtools sort --threads 15 -o {output} --output-fmt BAM -m 3600M -T "$tmpdir/samtools_sort" {input}
+test -s {output}) 2> {log}"""
+
 log = "logs/samtools_sort/SRR702070.log"
 
 [rules.resources]
@@ -206,14 +241,15 @@ input = [
     "resources/variation.noiupac.vcf.gz.tbi",
 ]
 output = ["results/recal/SRR702070.grp"]
-shell = """
-tmpdir=$(mktemp -d) && \
-(gatk --java-options '-Xmx819M -Djava.io.tmpdir='"$tmpdir" BaseRecalibratorSpark \
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+gatk --java-options '-Xmx819M -Djava.io.tmpdir='"$tmpdir" BaseRecalibratorSpark \
   --input {input[0]} --reference {input[2]} --tmp-dir "$tmpdir" \
   --output {output} --known-sites {input[5]} \
-  -- --spark-runner LOCAL --spark-master local[8]) 2> {log} && \
-rm -rf "$tmpdir"
-"""
+  -- --spark-runner LOCAL --spark-master local[8]
+test -s {output}) 2> {log}"""
+
 log = "logs/gatk/baserecalibrator/SRR702070.consensus.log"
 
 [rules.resources]
@@ -241,13 +277,14 @@ output = [
     "results/recal/SRR702070.bai",
 ]
 protected_output = ["results/recal/SRR702070.bam"]
-shell = """
-tmpdir=$(mktemp -d) && \
-(gatk --java-options '-Xmx164M -Djava.io.tmpdir='"$tmpdir" ApplyBQSR \
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+gatk --java-options '-Xmx164M -Djava.io.tmpdir='"$tmpdir" ApplyBQSR \
   --input {input[0]} --bqsr-recal-file {input[5]} --reference {input[2]} \
-  --tmp-dir "$tmpdir" --output {output[0]}) 2> {log} && \
-rm -rf "$tmpdir"
-"""
+  --tmp-dir "$tmpdir" --output {output[0]}
+test -s {output[0]}) 2> {log}"""
+
 log = "logs/gatk/gatk_applybqsr/SRR702070.consensus.log"
 
 [rules.environment]

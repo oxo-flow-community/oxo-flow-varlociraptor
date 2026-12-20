@@ -34,10 +34,10 @@ output = [
     "results/regions/SRR702070_group/SRR702070.mosdepth.region.dist.txt",
     "results/regions/SRR702070_group/SRR702070.mosdepth.summary.txt",
 ]
-shell = """
-(mosdepth --by {input[2]} --quantize 1: --no-per-base \
-  results/regions/SRR702070_group/SRR702070 {input[0]}) 2> {log}
-"""
+shell = """(set -euo pipefail
+mosdepth --by {input[2]} --quantize 1: --no-per-base results/regions/SRR702070_group/SRR702070 {input[0]}
+for f in {output[0]} {output[1]} {output[2]} {output[3]} {output[4]}; do test -s "$f"; done) 2> {log}"""
+
 log = "logs/mosdepth/regions/SRR702070_group_SRR702070.log"
 
 [rules.environment]
@@ -49,7 +49,9 @@ name = "merge_expanded_group_regions"
 description = "Merge per-sample regions with 15 kb slack (mergeBed -d 15000)"
 input = ["results/regions/SRR702070_group/SRR702070.quantized.bed.gz"]
 output = ["results/regions/SRR702070_group.expanded_regions.bed"]
-shell = "zcat {input} | sort -k1,1 -k2,2n - | mergeBed -i - -d 15000 > {output} 2> {log}"
+shell = """(set -euo pipefail
+zcat {input} | sort -k1,1 -k2,2n - | mergeBed -i - -d 15000 > {output}) 2> {log}"""
+
 log = "logs/regions/SRR702070_group_expanded_regions.log"
 
 [rules.environment]
@@ -61,7 +63,9 @@ name = "merge_covered_group_regions"
 description = "Merge per-sample covered regions (mergeBed)"
 input = ["results/regions/SRR702070_group/SRR702070.quantized.bed.gz"]
 output = ["results/regions/SRR702070_group.covered_regions.bed"]
-shell = "zcat {input} | sort -k1,1 -k2,2n - | mergeBed -i - > {output} 2> {log}"
+shell = """(set -euo pipefail
+zcat {input} | sort -k1,1 -k2,2n - | mergeBed -i - > {output}) 2> {log}"""
+
 log = "logs/regions/SRR702070_group_covered_regions.log"
 
 [rules.environment]
@@ -79,13 +83,13 @@ description = "Merge and chr-strip one or more configured target-region BED file
 when = "len(config.target_regions) > 0"
 input = ["{config.target_regions}"]
 output = ["resources/target_regions/target_regions.bed"]
-shell = """
-(cat {input} | sort -k1,1 -k2,2n - | mergeBed -i - | awk '{sub(\"^chr\",\"\", $0); print}' > {output} \
-    && if [[ ! -s {output} ]]; then
-        >&2 echo 'Empty output: target file appears to be invalid'
-        exit 1
-    fi) 2> {log}
-"""
+shell = """(set -euo pipefail
+cat {input} | sort -k1,1 -k2,2n - | mergeBed -i - | awk '{sub("^chr","", $0); print}' > {output}
+if [[ ! -s {output} ]]; then
+  >&2 echo 'Empty output: target file appears to be invalid'
+  exit 1
+fi) 2> {log}"""
+
 log = "logs/regions/target_regions.log"
 
 [rules.environment]
@@ -103,13 +107,13 @@ input = [
 ]
 output = ["results/regions/SRR702070_group.expanded_regions.filtered.bed"]
 optional = "any"
-shell = """
+shell = """(set -euo pipefail
 if [ -n "{config.target_regions}" ]; then
-    cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed | sort -k1,1 -k2,2n > {output} 2> {log}
+  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed | sort -k1,1 -k2,2n > {output}
 else
-    cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output} 2> {log}
-fi
-"""
+  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}
+fi) 2> {log}"""
+
 log = "logs/regions/SRR702070_group.expanded_regions.filtered.log"
 
 [rules.environment]
@@ -126,13 +130,13 @@ input = [
 ]
 output = ["results/regions/SRR702070_group.covered_regions.filtered.bed"]
 optional = "any"
-shell = """
+shell = """(set -euo pipefail
 if [ -n "{config.target_regions}" ]; then
-    cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed | sort -k1,1 -k2,2n > {output} 2> {log}
+  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed | sort -k1,1 -k2,2n > {output}
 else
-    cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output} 2> {log}
-fi
-"""
+  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}
+fi) 2> {log}"""
+
 log = "logs/regions/SRR702070_group.covered_regions.filtered.log"
 
 [rules.environment]
@@ -149,13 +153,19 @@ conda = "envs/awk_bedtools.yaml"
 name = "download_delly_excluded_regions"
 description = "Fetch delly's excluded regions for hg38 (runtime download, or copy a configured local file)"
 output = ["results/regions/human.hg38.delly_excluded.bed"]
-shell = """
+shell = """(set -euo pipefail
 if [ -n "{config.delly_excluded_regions}" ]; then
-  (echo "Using local delly excluded regions: {config.delly_excluded_regions}"; cp -f "{config.delly_excluded_regions}" {output}) &> {log}
+  echo "Using local delly excluded regions: {config.delly_excluded_regions}"
+  test -s "{config.delly_excluded_regions}" || { echo "configured delly_excluded_regions file is missing or empty: {config.delly_excluded_regions}" >&2; exit 1; }
+  cp -f "{config.delly_excluded_regions}" {output}
 else
-  curl https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o {output} &> {log} || curl https://ghfast.top/https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o {output} &> {log}
+  source scripts/download_helpers.sh
+  if ! BENCH_DOWNLOAD_ATTEMPTS=5 BENCH_DOWNLOAD_RETRY_DELAY=2 download_retry {output} https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv; then
+    BENCH_DOWNLOAD_ATTEMPTS=5 BENCH_DOWNLOAD_RETRY_DELAY=2 download_retry {output} https://ghfast.top/https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv
+  fi
 fi
-"""
+test -s {output}) 2> {log}"""
+
 log = "logs/download_delly_regions/human_hg38.log"
 
 [rules.environment]

@@ -16,13 +16,13 @@
 #     freezes the parquet instance — the only one consumed on the default
 #     path (datavzrd/report chain); the tsv/csv instance stays unported like
 #     tables/activate itself.
-#   * The vembrane expression/header are the exact 34 columns produced by
-#     get_vembrane_config with the default config (verified by simulation,
-#     see docs/table-columns.md). v6.11.0 renamed the population-frequency
+#   * The vembrane expression/header are the exact 35 columns produced by
+#     get_vembrane_config with the default config (verified by simulation
+#     and test/test_audit_fixes.py). v6.11.0 renamed the population-frequency
 #     column gnomADg_AF/"gnomad genome af" to MAX_AF/"max population
-#     frequency" and made user-requested annotation fields pass through; with
-#     the frozen default request ([EXON], already position-fixed in
-#     sort_order) the column set is otherwise unchanged.
+#     frequency"; the default annotation_fields also include SWISSPROT
+#     (upstream common.smk sort_order), which the datavzrd linkouts.js
+#     AlphaMissense linkout consumes via row.swissprot.
 #   * The fusions twin is gated on the group's `calling` metadata like the
 #     filtering/calling fusions continuation (default calling="variants"
 #     keeps it SkippedByWhen). Its expression/header are the exact 23 columns
@@ -45,8 +45,8 @@ input = [
 output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet"]
 shell = """
 vembrane table --wide --output-fmt parquet --header \
-  "symbol, impact, hgvsp, hgvsc, consequence, clinical significance, max population frequency, exon, revel, chromosome, position, reference allele, alternative allele, protein position, protein alteration (short), canonical, mane_plus_clinical, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, tumor: allele frequency, tumor: allele frequency distribution, tumor: read depth, tumor: observations, id, gene, hgvsg, feature, end position" \
-  "ANN['SYMBOL'], ANN['IMPACT'], ANN['HGVSp'], ANN['HGVSc'], ANN['Consequence'], ANN['CLIN_SIG'], ANN['MAX_AF'], ANN['EXON'].raw, ANN['REVEL'], CHROM, POS, REF, ALT, ANN['Protein_position'].raw, ANN['Amino_acids'], ANN['CANONICAL'], ANN['MANE_PLUS_CLINICAL'], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['tumor'], FORMAT['AFD']['tumor'], FORMAT['DP']['tumor'], FORMAT['OBS']['tumor'], ID, ANN['Gene'], ANN['HGVSg'], ANN['Feature'], INFO['END']" \
+  "symbol, impact, hgvsp, hgvsc, consequence, clinical significance, max population frequency, exon, revel, chromosome, position, reference allele, alternative allele, protein position, protein alteration (short), canonical, mane_plus_clinical, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, tumor: allele frequency, tumor: allele frequency distribution, tumor: read depth, tumor: observations, id, gene, hgvsg, feature, swissprot, end position" \
+  "ANN['SYMBOL'], ANN['IMPACT'], ANN['HGVSp'], ANN['HGVSc'], ANN['Consequence'], ANN['CLIN_SIG'], ANN['MAX_AF'], ANN['EXON'].raw, ANN['REVEL'], CHROM, POS, REF, ALT, ANN['Protein_position'].raw, ANN['Amino_acids'], ANN['CANONICAL'], ANN['MANE_PLUS_CLINICAL'], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['tumor'], FORMAT['AFD']['tumor'], FORMAT['DP']['tumor'], FORMAT['OBS']['tumor'], ID, ANN['Gene'], ANN['HGVSg'], ANN['Feature'], ANN['SWISSPROT'], INFO['END']" \
   {input[0]} --output {output} 2> {log}
 """
 log = "logs/vembrane-table/SRR702070_group.some_id.variants.parquet.log"

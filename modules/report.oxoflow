@@ -33,6 +33,12 @@
 #     GitHub fetch.
 #   * event_desc/labels are the values of the "some_id" event in the upstream
 #     default config.
+#   * process_call_tables receives the upstream default sort order
+#     [binned max vaf, impact, revel] (config/config.yaml calling/fdr-control/
+#     events/some_id/sort) instead of the previously disabled empty list.
+#   * The datavzrd rules declare their variables.json files as inputs so edits
+#     to report parameters invalidate the rule instead of silently reusing an
+#     old report.
 
 [workflow]
 name = "report"
@@ -45,7 +51,7 @@ description = "Postprocess the variants table (scripts/process-call-tables.py)"
 input = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet"]
 output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"]
 shell = """
-python scripts/process-call-tables.py {input[0]} --output {output} --sorting '[]' --log {log}
+python scripts/process-call-tables.py {input[0]} --output {output} --sorting '["binned max vaf", "impact", "revel"]' --log {log}
 """
 log = "logs/process_call_tables/SRR702070_group.some_id.log"
 
@@ -72,7 +78,7 @@ output = [
     "results/tables/oncoprints/all.some_id/variant-oncoprints/.completed",
     "results/tables/oncoprints/all.some_id/color-domains.json",
 ]
-shell = """
+shell = """(set -euo pipefail
 python scripts/oncoprint.py --calls {input[0]} \
   --groups '["SRR702070_group"]' \
   --labels '{"columns": [], "data": []}' \
@@ -81,10 +87,14 @@ python scripts/oncoprint.py --calls {input[0]} \
   --sortings-dir results/tables/oncoprints/all.some_id/label_sortings \
   --variants-dir results/tables/oncoprints/all.some_id/variant-oncoprints \
   --color-domains results/tables/oncoprints/all.some_id/color-domains.json \
-  --log {log} && \
+  --log {log}
 touch results/tables/oncoprints/all.some_id/label_sortings/.completed \
-       results/tables/oncoprints/all.some_id/variant-oncoprints/.completed
-"""
+      results/tables/oncoprints/all.some_id/variant-oncoprints/.completed
+test -s {output[0]}
+test -f {output[1]}
+test -f {output[2]}
+test -s {output[3]}) 2>> {log}"""
+
 log = "logs/prepare_oncoprint/all.some_id.log"
 
 [rules.environment]
@@ -101,9 +111,10 @@ input = [
 ]
 output = ["results/coverage/SRR702070_group/SRR702070.regions.filtered.bed"]
 temporary = true
-shell = """
-(bedtools intersect -wa -a {input[0]} -b {input[1]} > {output}) 2> {log}
-"""
+shell = """(set -euo pipefail
+bedtools intersect -wa -a {input[0]} -b {input[1]} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/bedtools/SRR702070_group/SRR702070.log"
 
 [rules.environment]
@@ -115,9 +126,10 @@ name = "coverage_table"
 description = "Build the per-gene coverage table (scripts/coverage_table.py, min cov 5)"
 input = ["results/coverage/SRR702070_group/SRR702070.regions.filtered.bed"]
 output = ["results/coverage/SRR702070_group.csv"]
-shell = """
+shell = """(set -euo pipefail
 python scripts/coverage_table.py {input[0]} --output {output} --min-cov 5 --log {log}
-"""
+test -s {output}) 2>> {log}"""
+
 log = "logs/coverage/SRR702070_group_coverage_table.log"
 
 [rules.environment]
@@ -132,6 +144,7 @@ input = [
     "results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet",
     "resources/datavzrd/linkouts.js",
     "resources/datavzrd/variant-calls-template.datavzrd.yaml",
+    "resources/datavzrd/variant-calls.variables.json",
     "results/tables/oncoprints/all.some_id/label_sortings/.completed",
     "results/tables/oncoprints/all.some_id/color-domains.json",
 ]
@@ -157,6 +170,7 @@ description = "Render the per-gene coverage report (datavzrd v9.18.1 wrapper)"
 input = [
     "results/coverage/SRR702070_group.csv",
     "resources/datavzrd/gene-coverage-template.datavzrd.yaml",
+    "resources/datavzrd/gene-coverage.variables.json",
 ]
 output = ["results/datavzrd-report/SRR702070_group.coverage/index.html"]
 target = true
@@ -185,10 +199,10 @@ input = [
     "results/arriba/SRR702070.fusions.annotated.tsv",
 ]
 output = ["results/tables/{group}/{group}.some_id.fusions.joined.fdr-controlled.parquet"]
-shell = """
-python scripts/create_fusions_table_per_group.py {input[0]} {input[1]} \
-  --output {output} --log {log}
-"""
+shell = """(set -euo pipefail
+python scripts/create_fusions_table_per_group.py {input[0]} {input[1]} --output {output} --log {log}
+test -s {output}) 2>> {log}"""
+
 log = "logs/join_partner/{group}.some_id.log"
 
 [rules.environment]
@@ -205,6 +219,7 @@ when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusion
 input = [
     "results/tables/{group}/{group}.some_id.fusions.joined.fdr-controlled.parquet",
     "resources/datavzrd/fusion-calls-template.datavzrd.yaml",
+    "resources/datavzrd/fusion-calls.variables.json",
 ]
 output = ["results/datavzrd-report/all.some_id.fusions.fdr-controlled/index.html"]
 target = true

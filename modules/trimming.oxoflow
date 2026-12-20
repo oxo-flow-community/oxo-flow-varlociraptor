@@ -19,6 +19,9 @@
 #     fastq|fastq.gz) are frozen to the fq1/fastq.gz instance; the port's
 #     unit has a single read file per pair, so the multi-file concatenation
 #     case is not exercised.
+#   * All four leaf outputs are targets so activating trimming_activate joins
+#     the branch to a no-`-t` plan. mapping::merge_trimmed_fastqs consumes the
+#     fastp_pe trimmed mates when trimming_activate is on.
 #   * fastp_se is ported although the port's sample is paired-end (upstream
 #     runs it only for single-end units) — kept for rule coverage.
 #   * Environment: upstream get_sra and the fastp rules have no `conda:`
@@ -40,16 +43,20 @@ name = "trimming"
 name = "get_sra"
 description = "Download and split the SRA run into FASTQ mates (fasterq-dump v7.6.0 wrapper)"
 when = "config.trimming_activate"
+target = true
 output = [
     "sra/SRR702070_1.fastq.gz",
     "sra/SRR702070_2.fastq.gz",
 ]
-shell = """
-tmpdir=$(mktemp -d) && \
-(fasterq-dump --temp "$tmpdir" --threads 1 --outdir sra SRR702070; \
- pigz -p 1 sra/SRR702070_1.fastq; pigz -p 1 sra/SRR702070_2.fastq) 2> {log} && \
-rm -rf "$tmpdir"
-"""
+shell = """(set -euo pipefail
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+fasterq-dump --temp "$tmpdir" --threads 1 --outdir sra SRR702070
+pigz -p 1 sra/SRR702070_1.fastq
+pigz -p 1 sra/SRR702070_2.fastq
+test -s sra/SRR702070_1.fastq.gz
+test -s sra/SRR702070_2.fastq.gz) 2> {log}"""
+
 log = "logs/get-sra/SRR702070.log"
 
 [rules.resources]
@@ -65,9 +72,13 @@ conda = "envs/sra_tools.yaml"
 name = "fastp_pipe"
 description = "Concatenate unit read files into a single FASTQ (cat)"
 when = "config.trimming_activate"
+target = true
 input = ["{config.reads_dir}/SRR702070_1.fastq.gz"]
 output = ["pipe/fastp/SRR702070/lane1.fq1.fastq.gz"]
-shell = "cat {input} > {output} 2> {log}"
+shell = """(set -euo pipefail
+cat {input} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/pipe-fastqs/fastp/SRR702070-lane1.fq1.fastq.gz.log"
 
 # ---- upstream rule: fastp_se ------------------------------------------------
@@ -76,16 +87,18 @@ log = "logs/pipe-fastqs/fastp/SRR702070-lane1.fq1.fastq.gz.log"
 name = "fastp_se"
 description = "Trim single-end reads with fastp (fastp v6.2.0 wrapper)"
 when = "config.trimming_activate"
+target = true
 input = ["{config.reads_dir}/SRR702070_1.fastq.gz"]
 output = [
     "results/trimmed/SRR702070/lane1.single.fastq.gz",
     "results/trimmed/SRR702070/lane1.single.qc.html",
     "results/trimmed/SRR702070/lane1.single.json",
 ]
-shell = """
-(fastp --thread 8 --in1 {input[0]} --out1 {output[0]} \
-  --json {output[2]} --html {output[1]}) &> {log}
-"""
+shell = """(set -euo pipefail
+fastp --thread 8 --in1 {input[0]} --out1 {output[0]} \
+  --json {output[2]} --html {output[1]}
+test -s {output[0]}) &> {log}"""
+
 log = "logs/fastp/se/SRR702070_lane1.log"
 
 [rules.resources]
@@ -100,6 +113,7 @@ conda = "envs/fastp.yaml"
 name = "fastp_pe"
 description = "Trim paired-end reads with fastp (fastp v6.2.0 wrapper)"
 when = "config.trimming_activate"
+target = true
 input = [
     "{config.reads_dir}/SRR702070_1.fastq.gz",
     "{config.reads_dir}/SRR702070_2.fastq.gz",
@@ -110,11 +124,13 @@ output = [
     "results/trimmed/SRR702070/lane1.paired.qc.html",
     "results/trimmed/SRR702070/lane1.paired.json",
 ]
-shell = """
-(fastp --thread 8 --in1 {input[0]} --in2 {input[1]} \
+shell = """(set -euo pipefail
+fastp --thread 8 --in1 {input[0]} --in2 {input[1]} \
   --out1 {output[0]} --out2 {output[1]} \
-  --json {output[3]} --html {output[2]}) &> {log}
-"""
+  --json {output[3]} --html {output[2]}
+test -s {output[0]}
+test -s {output[1]}) &> {log}"""
+
 log = "logs/fastp/pe/SRR702070_lane1.log"
 
 [rules.resources]

@@ -12,7 +12,12 @@
 #     event=some_id x calling_type=variants/fusions, one rule pair per type.
 #   * The fusions pair consumes
 #     results/final-calls/{group}/{group}.some_id.fusions.fdr-controlled.bcf
-#     (produced by the fusions filtering chain, see filtering.oxoflow).
+#     (produced by the fusions filtering chain, see filtering.oxoflow) and is
+#     gated on the group's calling metadata like the other fusions rules; the
+#     default calling="variants" keeps the fusions MAF pair SkippedByWhen.
+#   * Both MAF terminal rules are targets so activating maf_activate schedules
+#     the MAF branch in a no-`-t` plan (upstream rule all requests MAF when
+#     maf/activate is on).
 #   * params are the RESOLVED values of the common.smk helper functions for
 #     the frozen wildcards (see derivation comments below):
 #       - genome_build = config ref/build = GRCh38
@@ -33,9 +38,11 @@
 #         EXON_NUMBER.
 #       - vcf_primary_alias = "tumor" (maf/primary_alias default), no
 #         control_alias -> no --vcf-normal-id/--normal-id.
-#   * The shell is the upstream vcf2maf.pl command verbatim, including the
-#     trailing WARNING grep check (it fails the rule when vcf2maf reports a
-#     missing genotype column other than the NORMAL one).
+#   * The shell runs vcf2maf.pl under set -euo pipefail and checks the output
+#     is non-empty before the upstream WARNING grep check (which fails the
+#     rule when vcf2maf reports a missing genotype column other than NORMAL).
+#     The old trailing `; ! (grep ...)` masked a vcf2maf failure by returning
+#     grep's status instead of the converter's.
 
 [workflow]
 name = "maf"
@@ -45,11 +52,11 @@ name = "maf"
 [[rules]]
 name = "group_bcf_to_vcf_variants"
 description = "Convert the FDR-controlled variants callset to VCF (bcftools view v3.8.0 wrapper)"
-when = "config.maf_activate"
-input = ["results/final-calls/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.bcf"]
-output = ["results/maf/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.vcf"]
+when = "config.maf_activate && (wildcard.calling == \"variants\" || wildcard.calling == \"variants,fusions\")"
+input = ["results/final-calls/{group}/{group}.some_id.variants.fdr-controlled.bcf"]
+output = ["results/maf/{group}/{group}.some_id.variants.fdr-controlled.vcf"]
 shell = "bcftools view -O v -o {output} {input} 2> {log}"
-log = "logs/maf/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.log"
+log = "logs/maf/{group}/{group}.some_id.variants.fdr-controlled.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -58,11 +65,11 @@ conda = "envs/bcftools.yaml"
 [[rules]]
 name = "group_bcf_to_vcf_fusions"
 description = "Convert the FDR-controlled fusions callset to VCF (bcftools view v3.8.0 wrapper)"
-when = "config.maf_activate"
-input = ["results/final-calls/SRR702070_group/SRR702070_group.some_id.fusions.fdr-controlled.bcf"]
-output = ["results/maf/SRR702070_group/SRR702070_group.some_id.fusions.fdr-controlled.vcf"]
+when = "config.maf_activate && (wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\")"
+input = ["results/final-calls/{group}/{group}.some_id.fusions.fdr-controlled.bcf"]
+output = ["results/maf/{group}/{group}.some_id.fusions.fdr-controlled.vcf"]
 shell = "bcftools view -O v -o {output} {input} 2> {log}"
-log = "logs/maf/SRR702070_group/SRR702070_group.some_id.fusions.fdr-controlled.log"
+log = "logs/maf/{group}/{group}.some_id.fusions.fdr-controlled.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -71,16 +78,17 @@ conda = "envs/bcftools.yaml"
 [[rules]]
 name = "group_vcf_to_maf_variants"
 description = "Convert the variants VCF to MAF with vcf2maf.pl (--inhibit-vep)"
-when = "config.maf_activate"
+when = "config.maf_activate && (wildcard.calling == \"variants\" || wildcard.calling == \"variants,fusions\")"
+target = true
 input = [
-    "results/maf/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.vcf",
+    "results/maf/{group}/{group}.some_id.variants.fdr-controlled.vcf",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
-    "results/scenarios/SRR702070_group.yaml",
+    "results/scenarios/{group}.yaml",
 ]
-output = ["results/maf/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.maf"]
-shell = """
+output = ["results/maf/{group}/{group}.some_id.variants.fdr-controlled.maf"]
+shell = """(set -euo pipefail
 vcf2maf.pl --inhibit-vep \
-  --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,gnomADg_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
+  --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,MAX_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
   --retain-fmt AF,AFD,DP \
   --retain-info somatic_tumor_low,somatic_tumor_medium,somatic_tumor_high,somatic_normal,germline_hom,germline_het,artifact,absent \
   --ncbi-build GRCh38 \
@@ -89,12 +97,14 @@ vcf2maf.pl --inhibit-vep \
   --input-vcf {input[0]} \
   --output-maf {output} \
   --ref-fasta {input[1]} \
-  --tumor-id SRR702070_group_tumor \
-  2>{log};
-! (grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | \
-   grep "WARNING: No genotype column for")
-"""
-log = "logs/maf/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.log"
+  --tumor-id SRR702070_group_tumor
+test -s {output}
+if grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | grep "WARNING: No genotype column for"; then
+  echo "vcf2maf reported an unexpected missing genotype column" >&2
+  exit 1
+fi) 2>> {log}"""
+
+log = "logs/maf/{group}/{group}.some_id.variants.fdr-controlled.log"
 
 [rules.environment]
 conda = "envs/vcf2maf.yaml"
@@ -104,16 +114,17 @@ conda = "envs/vcf2maf.yaml"
 [[rules]]
 name = "group_vcf_to_maf_fusions"
 description = "Convert the fusions VCF to MAF with vcf2maf.pl (--inhibit-vep)"
-when = "config.maf_activate"
+when = "config.maf_activate && (wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\")"
+target = true
 input = [
-    "results/maf/SRR702070_group/SRR702070_group.some_id.fusions.fdr-controlled.vcf",
+    "results/maf/{group}/{group}.some_id.fusions.fdr-controlled.vcf",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
-    "results/scenarios/SRR702070_group.yaml",
+    "results/scenarios/{group}.yaml",
 ]
-output = ["results/maf/SRR702070_group/SRR702070_group.some_id.fusions.fdr-controlled.maf"]
-shell = """
+output = ["results/maf/{group}/{group}.some_id.fusions.fdr-controlled.maf"]
+shell = """(set -euo pipefail
 vcf2maf.pl --inhibit-vep \
-  --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,gnomADg_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
+  --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,MAX_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
   --retain-fmt AF,AFD,DP,SROBS,SAOBS \
   --retain-info somatic_tumor_low,somatic_tumor_medium,somatic_tumor_high,somatic_normal,germline_hom,germline_het,artifact,absent,MATEID,GENE_NAME,GENE_ID,EXON_NUMBER \
   --ncbi-build GRCh38 \
@@ -122,12 +133,14 @@ vcf2maf.pl --inhibit-vep \
   --input-vcf {input[0]} \
   --output-maf {output} \
   --ref-fasta {input[1]} \
-  --tumor-id SRR702070_group_tumor \
-  2>{log};
-! (grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | \
-   grep "WARNING: No genotype column for")
-"""
-log = "logs/maf/SRR702070_group/SRR702070_group.some_id.fusions.fdr-controlled.log"
+  --tumor-id SRR702070_group_tumor
+test -s {output}
+if grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | grep "WARNING: No genotype column for"; then
+  echo "vcf2maf reported an unexpected missing genotype column" >&2
+  exit 1
+fi) 2>> {log}"""
+
+log = "logs/maf/{group}/{group}.some_id.fusions.fdr-controlled.log"
 
 [rules.environment]
 conda = "envs/vcf2maf.yaml"

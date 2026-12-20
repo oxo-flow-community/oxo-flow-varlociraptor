@@ -46,9 +46,13 @@ fi
 echo "  candidate filter keeps MODERATE+HIGH; FDR events high+medium, no present"
 
 echo "==> delly excluded-regions override: empty keeps curl, local path copies"
-# Default: the upstream runtime download command is unchanged.
-grep -qF 'curl https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv -o results/regions/human.hg38.delly_excluded.bed &> logs/download_delly_regions/human_hg38.log' /tmp/oxo-debug-$$.txt \
-    || { echo "default delly rule: upstream curl command missing"; exit 1; }
+# Default: the resumable fail-closed helper fetches the upstream URL (curl
+# --fail inside download_retry) and falls back to the ghfast mirror only if
+# the primary source exhausts its attempts.
+grep -qF 'source scripts/download_helpers.sh' /tmp/oxo-debug-$$.txt \
+    || { echo "default delly rule: download helper not sourced"; exit 1; }
+grep -qF 'download_retry results/regions/human.hg38.delly_excluded.bed https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv' /tmp/oxo-debug-$$.txt \
+    || { echo "default delly rule: upstream download_retry command missing"; exit 1; }
 # Override: a local path copies to the same declared output (no network).
 sed -e 's|^delly_excluded_regions = ""$|delly_excluded_regions = "/staged/human.hg38.excl.tsv"|' \
     main.oxoflow > .delly-test-tmp.oxoflow
@@ -59,7 +63,7 @@ grep -qF 'cp -f "/staged/human.hg38.excl.tsv" results/regions/human.hg38.delly_e
     || { echo "delly override: copy command not expanded"; exit 1; }
 rm -f .delly-test-tmp.oxoflow
 trap - EXIT
-echo "  empty = upstream curl; local path = cp to the same output"
+echo "  empty = fail-closed download_retry; local path = cp to the same output"
 
 echo "==> pangenome autoindex memory target: empty omits -M, value splices -M before positionals"
 # Default: the expanded autoindex shell keeps the upstream vg invocation and
@@ -68,7 +72,7 @@ grep -qF 'autoindex_mem=""' /tmp/oxo-debug-$$.txt \
     || { echo "default autoindex rule: empty autoindex_mem not found"; exit 1; }
 grep -qF 'if [ -n "" ]; then' /tmp/oxo-debug-$$.txt \
     || { echo "default autoindex rule: empty memory guard not found"; exit 1; }
-grep -qF 'vg autoindex --workflow sr-giraffe --workflow lr-giraffe --threads 64' /tmp/oxo-debug-$$.txt \
+grep -qF 'vg autoindex --workflow sr-giraffe --workflow lr-giraffe --threads 24' /tmp/oxo-debug-$$.txt \
     || { echo "default autoindex rule: upstream vg autoindex command missing"; exit 1; }
 if grep -qF 'autoindex_mem="-M 60G"' /tmp/oxo-debug-$$.txt; then
     echo "default autoindex rule: 60G flag unexpectedly present"; exit 1
@@ -214,6 +218,20 @@ sed -e 's/^datatype = "dna"$/datatype = "rna"/' \
 grep -q '^datatype = "rna"$' .rna-test-tmp.oxoflow
 trap 'rm -f .rna-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .rna-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-rna-$$.txt 2>&1
+grep -qE "^  [0-9]+\. fusion::star_index[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
+    || { echo "RNA branch: fusion::star_index not scheduled"; exit 1; }
+grep -qE "^  [0-9]+\. fusion::star_align[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
+    || { echo "RNA branch: fusion::star_align not scheduled"; exit 1; }
+grep -qE "^  [0-9]+\. mapping::sort_alignments_star[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
+    || { echo "RNA branch: sort_alignments_star not scheduled"; exit 1; }
+grep -qE "^  [0-9]+\. mapping::mark_duplicates_star[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
+    || { echo "RNA branch: mark_duplicates_star not scheduled"; exit 1; }
+if grep -qE "^  [0-9]+\. mapping::map_reads_vg[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt; then
+    echo "RNA branch: vg giraffe map_reads_vg unexpectedly scheduled"; exit 1
+fi
+if grep -qE "^  [0-9]+\. mapping::mark_duplicates  \[run" /tmp/oxo-dryrun-rna-$$.txt; then
+    echo "RNA branch: DNA mark_duplicates unexpectedly scheduled"; exit 1
+fi
 grep -qE "^  [0-9]+\. mapping::splitncigarreads[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
     || { echo "RNA branch: splitncigarreads not scheduled"; exit 1; }
 grep -qE "^  [0-9]+\. mapping::bam_index_split[^ ]*  \[run" /tmp/oxo-dryrun-rna-$$.txt \
@@ -233,7 +251,7 @@ if grep -qE "^  [0-9]+\. consensus::(recalibrate_base_qualities|apply_bqsr)_cons
 fi
 rm -f .rna-test-tmp.oxoflow
 trap - EXIT
-echo "  splitncigarreads -> *_rna BQSR on; DNA and consensus twins off"
+echo "  STAR alignment/sort/dedup -> splitncigarreads -> *_rna BQSR on; vg giraffe, DNA and consensus twins off"
 
 echo "==> testcase branch: dry-run with testcase_activate + testcase_locus"
 # Debug module: both ported callers must schedule their
@@ -347,6 +365,176 @@ rm -f .atomize-test-tmp.oxoflow
 trap - EXIT
 echo "  atomize chain + atomized scatter/preprocess twins on; plain preprocess twin off"
 
+echo "==> target reachability: every gated branch joins a no-t plan"
+# trim branch
+sed -e 's/^trimming_activate = false$/trimming_activate = true/' main.oxoflow > .trim-audit-tmp.oxoflow
+trap 'rm -f .trim-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .trim-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-trim-$$.txt 2>&1
+for rule in trimming::get_sra trimming::fastp_pipe trimming::fastp_se trimming::fastp_pe mapping::merge_trimmed_fastqs_r1_trimmed mapping::merge_trimmed_fastqs_r2_trimmed; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-trim-$$.txt \
+        || { echo "trimming branch: ${rule} not scheduled"; exit 1; }
+done
+if grep -qE "^  [0-9]+\. mapping::merge_trimmed_fastqs_r1  \[run" /tmp/oxo-dryrun-trim-$$.txt; then
+    echo "trimming branch: raw passthrough merge unexpectedly scheduled"; exit 1
+fi
+rm -f .trim-audit-tmp.oxoflow
+trap - EXIT
+echo "  trimming leaves + trimmed merge scheduled"
+
+# primer single-end branch
+sed -e 's/^primers_activate = false$/primers_activate = true/' \
+    -e 's|^primers_fa1 = ""$|primers_fa1 = "test/fixtures/primers_fa1.fa"|' \
+    main.oxoflow > .primers-audit-tmp.oxoflow
+trap 'rm -f .primers-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .primers-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-primers-$$.txt 2>&1
+for rule in mapping_bwa::bwa_index primers::map_primers primers::filter_unmapped_primers primers::primer_to_bed primers::build_primer_regions primers::assign_primers primers::filter_primerless_reads primers::trim_primers primers::bam_index_trimmed mapping::recalibrate_base_qualities_primers mapping::apply_bqsr_primers; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-primers-$$.txt \
+        || { echo "primer single branch: ${rule} not scheduled"; exit 1; }
+done
+if grep -qE "^  [0-9]+\. primers::map_primers_paired" /tmp/oxo-dryrun-primers-$$.txt; then
+    echo "primer single branch: paired rule unexpectedly scheduled"; exit 1
+fi
+if grep -qE "^  [0-9]+\. mapping::apply_bqsr  \[run" /tmp/oxo-dryrun-primers-$$.txt; then
+    echo "primer single branch: plain apply_bqsr unexpectedly scheduled"; exit 1
+fi
+rm -f .primers-audit-tmp.oxoflow
+trap - EXIT
+echo "  single-end primer chain + trimmed BQSR twins scheduled; paired/plain twins off"
+
+# primer paired-end branch
+sed -e 's/^primers_activate = false$/primers_activate = true/' \
+    -e 's|^primers_fa1 = ""$|primers_fa1 = "test/fixtures/primers_fa1.fa"|' \
+    -e 's|^primers_fa2 = ""$|primers_fa2 = "test/fixtures/primers_fa2.fa"|' \
+    main.oxoflow > .primers-paired-audit-tmp.oxoflow
+trap 'rm -f .primers-paired-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .primers-paired-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-primers-paired-$$.txt 2>&1
+for rule in primers::map_primers_paired primers::filter_unmapped_primers_paired primers::primer_to_bed_paired primers::build_primer_regions_paired primers::trim_primers; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-primers-paired-$$.txt \
+        || { echo "primer paired branch: ${rule} not scheduled"; exit 1; }
+done
+if grep -qE "^  [0-9]+\. primers::map_primers  \[run" /tmp/oxo-dryrun-primers-paired-$$.txt; then
+    echo "primer paired branch: single map_primers unexpectedly scheduled"; exit 1
+fi
+grep -qF '-bedpe' /tmp/oxo-dryrun-primers-paired-$$.txt \
+    || { echo "primer paired branch: bedpe conversion missing"; exit 1; }
+rm -f .primers-paired-audit-tmp.oxoflow
+trap - EXIT
+echo "  paired primer chain (bedpe/-F 12/paired bwa) scheduled"
+
+# MAF gating: variants, fusions and combined mode
+sed -e 's/^maf_activate = false$/maf_activate = true/' main.oxoflow > .maf-audit-tmp.oxoflow
+trap 'rm -f .maf-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .maf-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-maf-$$.txt 2>&1
+for rule in maf::group_bcf_to_vcf_variants maf::group_vcf_to_maf_variants; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-maf-$$.txt \
+        || { echo "MAF variants branch: ${rule} not scheduled"; exit 1; }
+done
+if grep -qE "^  [0-9]+\. maf::group_vcf_to_maf_fusions" /tmp/oxo-dryrun-maf-$$.txt; then
+    echo "MAF variants branch: fusions MAF unexpectedly scheduled"; exit 1
+fi
+grep -qF 'Gene,MAX_AF,' /tmp/oxo-dryrun-maf-$$.txt \
+    || { echo "MAF branch: MAX_AF retain-ann missing"; exit 1; }
+if grep -qF 'gnomADg_AF' /tmp/oxo-dryrun-maf-$$.txt; then
+    echo "MAF branch: stale gnomADg_AF field present"; exit 1
+fi
+rm -f .maf-audit-tmp.oxoflow
+trap - EXIT
+sed -e 's/^calling = "variants"$/calling = "fusions"/' \
+    -e 's/^fusion_activate = false$/fusion_activate = true/' \
+    -e 's/^maf_activate = false$/maf_activate = true/' \
+    main.oxoflow > .maf-fus-audit-tmp.oxoflow
+trap 'rm -f .maf-fus-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .maf-fus-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-maf-fus-$$.txt 2>&1
+for rule in maf::group_bcf_to_vcf_fusions maf::group_vcf_to_maf_fusions; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-maf-fus-$$.txt \
+        || { echo "MAF fusions branch: ${rule} not scheduled"; exit 1; }
+done
+if grep -qE "^  [0-9]+\. maf::group_vcf_to_maf_variants" /tmp/oxo-dryrun-maf-fus-$$.txt; then
+    echo "MAF fusions-only branch: variants MAF unexpectedly scheduled"; exit 1
+fi
+rm -f .maf-fus-audit-tmp.oxoflow
+trap - EXIT
+echo "  MAF variants/fusions gated on calling metadata; MAX_AF retained"
+
+# population / plugins / benchmarking / bwa / burden / signatures
+for spec in \
+  "population_db_activate:population::clean_population_db population::gather_annotated_calls population::population_filter_variants population::population_db_update" \
+  "plugins_activate:plugins::download_cadd_scores_for_vep" \
+  "benchmarking_activate:benchmarking::chm_eval_sample benchmarking::chm_namesort benchmarking::chm_to_fastq benchmarking::chm_eval_kit benchmarking::chromosome_map" \
+  "bwa_align_activate:mapping_bwa::bwa_index mapping_bwa::map_reads_bwa mapping::sort_alignments_bwa mapping::mark_duplicates_bwa" \
+  "mutational_burden_activate:burden_signatures::determine_coding_regions burden_signatures::calculate_covered_coding_sites burden_signatures::estimate_mutational_burden_curve burden_signatures::estimate_mutational_burden_hist" \
+  "mutational_signatures_activate:burden_signatures::download_cosmic_signatures burden_signatures::create_mutational_context_file burden_signatures::annotate_mutational_signatures burden_signatures::join_mutational_signatures burden_signatures::plot_mutational_signatures"; do
+    key="${spec%%:*}"
+    rules="${spec#*:}"
+    sed -e "s/^${key} = false\$/${key} = true/" main.oxoflow > .branch-audit-tmp.oxoflow
+    "$OXO" dry-run .branch-audit-tmp.oxoflow --samples first:1 > "/tmp/oxo-dryrun-${key}-$$.txt" 2>&1
+    for rule in $rules; do
+        grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" "/tmp/oxo-dryrun-${key}-$$.txt" \
+            || { echo "${key}: ${rule} not scheduled"; exit 1; }
+    done
+    rm -f .branch-audit-tmp.oxoflow
+done
+if grep -qE "^  [0-9]+\. benchmarking::(gather_benchmark_calls|chm_eval|rename_chromosomes)  \[run" /tmp/oxo-dryrun-benchmarking_activate-$$.txt; then
+    echo "benchmarking branch: unported chm sample orphan rules unexpectedly targeted"; exit 1
+fi
+grep -qF 'GRCh38.111.fasta.amb' /tmp/oxo-dryrun-bwa_align_activate-$$.txt \
+    || { echo "bwa branch: .fasta index outputs missing from plan"; exit 1; }
+if grep -qE "^  [0-9]+\. mapping::(map_reads_vg|sort_alignments|mark_duplicates)  \[run" /tmp/oxo-dryrun-bwa_align_activate-$$.txt; then
+    echo "bwa branch: vg giraffe mapping/dedup unexpectedly scheduled"; exit 1
+fi
+echo "  population, plugins, benchmarking leaves, bwa, burden and signatures reachable when activated"
+
+# consensus branch
+sed -e 's/^consensus_activate = false$/consensus_activate = true/' main.oxoflow > .consensus-audit-tmp.oxoflow
+trap 'rm -f .consensus-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .consensus-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-consensus-$$.txt 2>&1
+for rule in mapping_bwa::bwa_index consensus::calc_consensus_reads consensus::map_consensus_reads_pe consensus::map_consensus_reads_se consensus::merge_consensus_reads consensus::sort_consensus_reads consensus::bam_index_consensus consensus::recalibrate_base_qualities_consensus consensus::apply_bqsr_consensus; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-consensus-$$.txt \
+        || { echo "consensus branch: ${rule} not scheduled"; exit 1; }
+done
+if grep -qE "^  [0-9]+\. mapping::recalibrate_base_qualities  \[run" /tmp/oxo-dryrun-consensus-$$.txt; then
+    echo "consensus branch: default recalibrate_base_qualities unexpectedly scheduled"; exit 1
+fi
+grep -qF 'bwa index -p resources/genome.dna.homo_sapiens.GRCh38.111.fasta ' /tmp/oxo-dryrun-consensus-$$.txt \
+    || { echo "consensus branch: bwa index prefix missing .fasta"; exit 1; }
+rm -f .consensus-audit-tmp.oxoflow
+trap - EXIT
+echo "  consensus re-mapping + BQSR chain scheduled via consensus_activate with .fasta bwa index"
+
+# target_regions list branch
+printf 'chr1\t0\t100\n' > .target-regions-audit-tmp1.bed
+printf 'chr2\t50\t150\n' > .target-regions-audit-tmp2.bed
+python3 - <<'PY'
+from pathlib import Path
+t = Path('main.oxoflow').read_text()
+old = 'target_regions = ""'
+new = 'target_regions = [".target-regions-audit-tmp1.bed", ".target-regions-audit-tmp2.bed"]'
+assert old in t
+Path('.tr-audit-tmp.oxoflow').write_text(t.replace(old, new, 1))
+PY
+trap 'rm -f .target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed .tr-audit-tmp.oxoflow' EXIT
+"$OXO" dry-run .tr-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-tr-$$.txt 2>&1
+for rule in regions::get_target_regions regions::filter_group_regions_expanded candidate_calling::filter_offtarget_variants_freebayes candidate_calling::filter_offtarget_variants_delly; do
+    grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-tr-$$.txt \
+        || { echo "target_regions list branch: ${rule} not scheduled"; exit 1; }
+done
+"$OXO" debug .tr-audit-tmp.oxoflow > /tmp/oxo-debug-tr-$$.txt 2>&1
+grep -qF '.target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed' /tmp/oxo-debug-tr-$$.txt \
+    || { echo "target_regions list branch: merged cat inputs not expanded"; exit 1; }
+rm -f .target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed .tr-audit-tmp.oxoflow
+trap - EXIT
+echo "  target_regions list merges both BEDs and filters regions/candidates"
+
+echo "==> default plan stays at 88 rules after branch target additions"
+grep -qE 'Summary: 88 rules' /tmp/oxo-dryrun-$$.txt \
+    || { echo "default plan count changed from 88 rules"; exit 1; }
+echo "  default plan 88 rules"
+
+echo "==> audit contracts and executed tests"
+python3 -I test/check_audit_contracts.py
+python3 -I test/test_audit_contracts.py
+python3 -I test/test_audit_fixes.py
+
 echo "==> docs/config drift guards"
 # Frozen single-sample contract: README must state the supported sample id and
 # group and the rename sweep (arbitrary [[sample_groups]] ids do not work).
@@ -403,8 +591,8 @@ python3 -I test/test_rerun_guards.py
 # (source-module checks above already cover every rule, including gated ones).
 [ "$(grep -cF -- '--force_overwrite' /tmp/oxo-debug-$$.txt)" -eq 3 ] \
     || { echo "rendered VEP commands: --force_overwrite count is not 3"; exit 1; }
-[ "$(grep -cF 'set -euo pipefail' /tmp/oxo-debug-$$.txt)" -eq 3 ] \
-    || { echo "rendered VEP commands: fail-closed shell count is not 3"; exit 1; }
+[ "$(grep -cF 'set -euo pipefail' /tmp/oxo-debug-$$.txt)" -ge 20 ] \
+    || { echo "rendered commands: fail-closed shell count unexpectedly low"; exit 1; }
 grep -qF 'multiqc --force ' /tmp/oxo-debug-$$.txt \
     || { echo "rendered multiqc command missing --force"; exit 1; }
 grep -qF 'bcftools index -f ' /tmp/oxo-debug-$$.txt \

@@ -52,7 +52,10 @@ name = "filtering"
 # ---- upstream rule: filter_by_annotation ------------------------------------
 # impact_filter + gene_list_filter, expression
 # "(('HIGH' in ANN['IMPACT'])) and ((ANN['SYMBOL'] in AUX['super_interesting_genes']))"
-# as built by get_annotation_filter_expression.
+# as built by get_annotation_filter_expression. The aux list
+# (config/super_interesting_genes.tsv) carries gene symbols because the
+# configured expression matches ANN['SYMBOL']; the upstream file's Ensembl
+# gene IDs never match a SYMBOL filter and produced an empty filtered callset.
 [[rules]]
 name = "filter_by_annotation"
 description = "Keep HIGH-impact variants in super-interesting genes (vembrane filter)"
@@ -62,12 +65,13 @@ input = [
     "config/super_interesting_genes.tsv",
 ]
 output = ["results/calls/filtered/filtered_ann/SRR702070_group/some_id/SRR702070_group.variants.0.bcf"]
-shell = """
+shell = """(set -euo pipefail
 vembrane filter \
   --aux super_interesting_genes=config/super_interesting_genes.tsv \
   "(('HIGH' in ANN['IMPACT'])) and ((ANN['SYMBOL'] in AUX['super_interesting_genes']))" \
-  {input[0]} --output-fmt bcf --output {output} &> {log}
-"""
+  {input[0]} --output-fmt bcf --output {output}
+test -s {output}) &> {log}"""
+
 log = "logs/filter-calls/annotation/SRR702070_group/some_id/SRR702070_group.variants.0.log"
 
 [rules.environment]
@@ -99,6 +103,7 @@ description = "FDR control for SNVs (varlociraptor control-fdr, local-smart, fdr
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.SNV.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var SNV \
@@ -115,6 +120,7 @@ description = "FDR control for insertions (varlociraptor control-fdr, local-smar
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INS.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var INS \
@@ -131,6 +137,7 @@ description = "FDR control for deletions (varlociraptor control-fdr, local-smart
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DEL.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var DEL \
@@ -147,6 +154,7 @@ description = "FDR control for MNVs (varlociraptor control-fdr, local-smart, fdr
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.MNV.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var MNV \
@@ -163,6 +171,7 @@ description = "FDR control for breakends (varlociraptor control-fdr, local-smart
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.BND.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var BND \
@@ -179,6 +188,7 @@ description = "FDR control for inversions (varlociraptor control-fdr, local-smar
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.INV.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var INV \
@@ -195,6 +205,7 @@ description = "FDR control for duplications (varlociraptor control-fdr, local-sm
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.DUP.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var DUP \
@@ -211,6 +222,7 @@ description = "FDR control for repeat expansions (varlociraptor control-fdr, loc
 input = ["results/calls/filtered/SRR702070_group/some_id/SRR702070_group.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/SRR702070_group/some_id/SRR702070_group.REP.variants.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var REP \
@@ -260,7 +272,10 @@ name = "convert_phred_scores"
 description = "Decode phred scores to normal probabilities (varlociraptor decode-phred)"
 input = ["results/final-calls/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.bcf"]
 output = ["results/final-calls/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.normal-probs.bcf"]
-shell = "varlociraptor decode-phred < {input} > {output} 2> {log}"
+shell = """(set -euo pipefail
+varlociraptor decode-phred < {input} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/convert-phred-scores/SRR702070_group.some_id.variants.log"
 
 [rules.environment]
@@ -418,6 +433,7 @@ when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusion
 input = ["results/final-calls/{group}/{group}.fusions.annotated.bcf"]
 output = ["results/calls/fdr-controlled/{group}/some_id/{group}.BND.fusions.bcf"]
 shell = """
+set -euo pipefail
 as_artifact=""
 if [ -n "{config.fdr_as_artifact}" ]; then as_artifact="--as-artifact {config.fdr_as_artifact}"; fi
 varlociraptor filter-calls control-fdr {input} --mode local-smart $as_artifact --var BND \
@@ -466,7 +482,10 @@ description = "Decode phred scores to normal probabilities for the fusions calls
 when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
 input = ["results/final-calls/{group}/{group}.some_id.fusions.fdr-controlled.bcf"]
 output = ["results/final-calls/{group}/{group}.some_id.fusions.fdr-controlled.normal-probs.bcf"]
-shell = "varlociraptor decode-phred < {input} > {output} 2> {log}"
+shell = """(set -euo pipefail
+varlociraptor decode-phred < {input} > {output}
+test -s {output}) 2> {log}"""
+
 log = "logs/convert-phred-scores/{group}.some_id.fusions.log"
 
 [rules.environment]

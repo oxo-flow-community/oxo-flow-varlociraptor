@@ -2,3 +2,7 @@
 .oxo-flow/
 logs/
 results/
+
+# Python bytecode
+__pycache__/
+*.pyc

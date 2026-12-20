@@ -8,20 +8,21 @@ snakemake-workflows dna-seq-varlociraptor v6.10.0), adapted to argv:
 
 The upstream snakemake script API is replaced by positional inputs + flags
 (the vaf thresholds are comma-joined, matching the rule's --vafs argument).
-Diagnostics are written to the log file exactly as upstream (sys.stderr is
-redirected to it). Upstream behavior kept verbatim: records with multiple
-alternate alleles abort with exit code 1; non-SNV records are skipped with a
-log message; a reference-base mismatch prints a log message and exits with
-code 0 (an upstream quirk, preserved for fidelity).
+Diagnostics are written to the log file (sys.stderr is redirected to it).
+Records with multiple alternate alleles abort with exit code 1; non-SNV
+records are skipped with a log message. A reference-base mismatch aborts with
+exit code 1 instead of the upstream bare exit() (which returned status 0 and
+silently turned scientific mismatches into an exit-0 step). Outputs are
+written only after the full callset validates.
 """
 
 import argparse
+import csv
 import sys
 
-import numpy as np  # noqa: F401  (upstream imports it; kept for parity)
-import pandas as pd
-from Bio import SeqIO
-import pysam
+
+class ContextError(Exception):
+    """Fatal validation error (non-zero exit)."""
 
 
 def get_ref_triplet(ref_seq, variant_pos):
@@ -30,7 +31,90 @@ def get_ref_triplet(ref_seq, variant_pos):
     return ref_seq[left_idx:right_idx]
 
 
-def main():
+def parse_vafs(vafs):
+    values = []
+    for raw in str(vafs).split(","):
+        value = int(raw.strip())
+        if value < 1 or value > 100:
+            raise ContextError(f"VAF threshold out of range (1..100): {value}")
+        values.append(value)
+    if not values:
+        raise ContextError("at least one VAF threshold is required")
+    return values
+
+
+def collect_substitutions(bcf_records, reference, sample_alias, log):
+    """Validate records against the reference and return (triplet, alt, AF)."""
+    current_chrom_id = None
+    current_chrom_seq = None
+    single_base_substitutions = []
+    for bcf_record in bcf_records:
+        variant_chrom = bcf_record.chrom
+        variant_pos = bcf_record.pos - 1
+        ref_base = bcf_record.ref
+        alt_bases = bcf_record.alts
+        if alt_bases is None or len(alt_bases) == 0:
+            print(
+                f"Record skipped - No ALT: {variant_chrom}\t{variant_pos}",
+                file=log,
+            )
+            continue
+        if len(alt_bases) > 1:
+            print("Record has mutliple alterations", file=log)
+            print(f"{variant_chrom}\t{variant_pos}", file=log)
+            raise ContextError("record has multiple alternate alleles")
+        if len(ref_base) != 1 or len(alt_bases[0]) != 1:
+            print(
+                f"Record skipped - No SNV: {variant_chrom}\t{variant_pos}",
+                file=log,
+            )
+            continue
+        while variant_chrom != current_chrom_id:
+            try:
+                current_chrom = next(reference)
+            except StopIteration as exc:
+                raise ContextError(
+                    f"reference FASTA does not contain chromosome {variant_chrom}"
+                ) from exc
+            current_chrom_id = current_chrom.id
+            current_chrom_seq = current_chrom.seq
+        ref_triplet = get_ref_triplet(current_chrom_seq, variant_pos)
+        if len(ref_triplet) != 3 or ref_triplet[1] != ref_base:
+            print(
+                f"Error: Missmatching reference base: {variant_chrom}\t{variant_pos}\t{ref_base}\t{ref_triplet}",
+                file=log,
+            )
+            raise ContextError(
+                f"reference base mismatch at {variant_chrom}:{variant_pos + 1}"
+            )
+        try:
+            allele_frequency = float(bcf_record.samples[sample_alias]["AF"][0])
+        except (KeyError, TypeError, IndexError, ValueError) as exc:
+            raise ContextError(
+                f"missing AF for sample {sample_alias} at {variant_chrom}:{variant_pos + 1}"
+            ) from exc
+        single_base_substitutions.append((ref_triplet, alt_bases[0], allele_frequency))
+    return single_base_substitutions
+
+
+def write_tables(substitutions, sample_name, vafs, output_context, output_counts):
+    """Write context and VAF-threshold count TSVs (stdlib, deterministic)."""
+    with open(output_context, "w", newline="") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer.writerow(["Triplet", "Alt", "AF", "Sample"])
+        for triplet, alt, af in substitutions:
+            writer.writerow([triplet, alt, af, sample_name])
+
+    with open(output_counts, "w", newline="") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer.writerow(["Minimum VAF", "Mutation Count"])
+        for min_vaf in vafs:
+            threshold = min_vaf / 100
+            count = sum(1 for _, _, af in substitutions if af >= threshold)
+            writer.writerow([threshold, count])
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bcf", help="Variant callset (BCF/VCF)")
     parser.add_argument("ref", help="Reference FASTA")
@@ -40,66 +124,34 @@ def main():
     parser.add_argument("--output-context", required=True, help="Output context TSV")
     parser.add_argument("--output-counts", required=True, help="Output mutation counts TSV")
     parser.add_argument("--log", required=True, help="Log file (stderr redirect)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    sys.stderr = open(args.log, "w")
+    with open(args.log, "w") as log:
+        try:
+            from Bio import SeqIO
+            import pysam
 
-    reference = SeqIO.parse(args.ref, "fasta")
-    sample_alias = args.sample_alias
-    # TODO rather use a combination of sample alias and group
-    sample_name = args.group
-    bcf = pysam.VariantFile(args.bcf)
-    current_chrom_id = None
-    current_chrom_seq = None
-    single_base_substitutions = []
-    mutation_counts = []
-
-    for bcf_record in bcf:
-        variant_chrom = bcf_record.chrom
-        variant_pos = bcf_record.pos - 1
-        ref_base = bcf_record.ref
-        alt_bases = bcf_record.alts
-        # alternatively check ANN field for VARIANT_CLASS == SNV?
-        if len(alt_bases) > 1:
-            print("Record has mutliple alterations", file=sys.stderr)
-            print(f"{variant_chrom}\t{variant_pos}", file=sys.stderr)
-            exit(1)
-        if len(ref_base) != 1 or len(alt_bases[0]) != 1:
-            print(
-                f"Record skipped - No SNV: {variant_chrom}\t{variant_pos}",
-                file=sys.stderr,
+            vafs = parse_vafs(args.vafs)
+            reference = SeqIO.parse(args.ref, "fasta")
+            bcf = pysam.VariantFile(args.bcf)
+            substitutions = collect_substitutions(
+                bcf, reference, args.sample_alias, log
             )
-            continue
-        while variant_chrom != current_chrom_id:
-            current_chrom = next(reference)
-            current_chrom_id = current_chrom.id
-            current_chrom_seq = current_chrom.seq
-        ref_triplet = get_ref_triplet(current_chrom_seq, variant_pos)
-        if ref_triplet[1] != ref_base:
-            print(
-                f"Error: Missmatching reference base: {variant_chrom}\t{variant_pos}\t{ref_base}\t{ref_triplet}",
-                file=sys.stderr,
+            write_tables(
+                substitutions,
+                args.group,
+                vafs,
+                args.output_context,
+                args.output_counts,
             )
-            exit()
-        allele_frequency = float(bcf_record.samples[sample_alias]["AF"][0])
-        single_base_substitutions.append((ref_triplet, alt_bases[0], allele_frequency))
-
-    df = pd.DataFrame(single_base_substitutions, columns=["Triplet", "Alt", "AF"])
-    df["Sample"] = sample_name
-
-    df.to_csv(args.output_context, sep="\t", index=False)
-
-    # Count mutations
-    for min_vaf in [int(v) for v in args.vafs.split(",")]:
-        min_vaf = min_vaf / 100
-        temp_df = df[df["AF"] >= min_vaf]
-        mutation_counts.append((min_vaf, len(temp_df.index)))
-
-    mutation_count_df = pd.DataFrame(
-        mutation_counts, columns=["Minimum VAF", "Mutation Count"]
-    )
-    mutation_count_df.to_csv(args.output_counts, sep="\t", index=False)
+        except ContextError as error:
+            print(f"ERROR: {error}", file=log)
+            return 1
+        except Exception as error:  # unexpected I/O or parser failures stay fatal
+            print(f"ERROR: {type(error).__name__}: {error}", file=log)
+            return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
