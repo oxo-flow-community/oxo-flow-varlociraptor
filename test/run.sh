@@ -365,6 +365,10 @@ rm -f .atomize-test-tmp.oxoflow
 trap - EXIT
 echo "  atomize chain + atomized scatter/preprocess twins on; plain preprocess twin off"
 
+echo "==> primer fixtures and engine-rendered shells"
+[ -s test/fixtures/primers_fa1.fa ] || { echo "primer fixture primers_fa1.fa missing/empty"; exit 1; }
+[ -s test/fixtures/primers_fa2.fa ] || { echo "primer fixture primers_fa2.fa missing/empty"; exit 1; }
+
 echo "==> target reachability: every gated branch joins a no-t plan"
 # trim branch
 sed -e 's/^trimming_activate = false$/trimming_activate = true/' main.oxoflow > .trim-audit-tmp.oxoflow
@@ -387,6 +391,13 @@ sed -e 's/^primers_activate = false$/primers_activate = true/' \
     main.oxoflow > .primers-audit-tmp.oxoflow
 trap 'rm -f .primers-audit-tmp.oxoflow' EXIT
 "$OXO" dry-run .primers-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-primers-$$.txt 2>&1
+if grep -q 'workflow-level inputs missing' /tmp/oxo-dryrun-primers-$$.txt; then
+    echo "primer single branch: workflow-level inputs missing"; exit 1
+fi
+if grep -q 'input ✗: test/fixtures/primers_fa' /tmp/oxo-dryrun-primers-$$.txt; then
+    echo "primer single branch: primer fixture not found as input"; exit 1
+fi
+"$OXO" debug .primers-audit-tmp.oxoflow > /tmp/oxo-debug-primers-single-$$.txt 2>&1
 for rule in mapping_bwa::bwa_index primers::map_primers primers::filter_unmapped_primers primers::primer_to_bed primers::build_primer_regions primers::assign_primers primers::filter_primerless_reads primers::trim_primers primers::bam_index_trimmed mapping::recalibrate_base_qualities_primers mapping::apply_bqsr_primers; do
     grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-primers-$$.txt \
         || { echo "primer single branch: ${rule} not scheduled"; exit 1; }
@@ -408,6 +419,13 @@ sed -e 's/^primers_activate = false$/primers_activate = true/' \
     main.oxoflow > .primers-paired-audit-tmp.oxoflow
 trap 'rm -f .primers-paired-audit-tmp.oxoflow' EXIT
 "$OXO" dry-run .primers-paired-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-primers-paired-$$.txt 2>&1
+if grep -q 'workflow-level inputs missing' /tmp/oxo-dryrun-primers-paired-$$.txt; then
+    echo "primer paired branch: workflow-level inputs missing"; exit 1
+fi
+if grep -q 'input ✗: test/fixtures/primers_fa' /tmp/oxo-dryrun-primers-paired-$$.txt; then
+    echo "primer paired branch: primer fixture not found as input"; exit 1
+fi
+"$OXO" debug .primers-paired-audit-tmp.oxoflow > /tmp/oxo-debug-primers-paired-$$.txt 2>&1
 for rule in primers::map_primers_paired primers::filter_unmapped_primers_paired primers::primer_to_bed_paired primers::build_primer_regions_paired primers::trim_primers; do
     grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-primers-paired-$$.txt \
         || { echo "primer paired branch: ${rule} not scheduled"; exit 1; }
@@ -420,6 +438,10 @@ grep -qF '-bedpe' /tmp/oxo-dryrun-primers-paired-$$.txt \
 rm -f .primers-paired-audit-tmp.oxoflow
 trap - EXIT
 echo "  paired primer chain (bedpe/-F 12/paired bwa) scheduled"
+python3 -I test/check_rendered_shells.py \
+  --default-debug /tmp/oxo-debug-$$.txt \
+  --primers-single-debug /tmp/oxo-debug-primers-single-$$.txt \
+  --primers-paired-debug /tmp/oxo-debug-primers-paired-$$.txt
 
 # MAF gating: variants, fusions and combined mode
 sed -e 's/^maf_activate = false$/maf_activate = true/' main.oxoflow > .maf-audit-tmp.oxoflow

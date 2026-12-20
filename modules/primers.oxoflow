@@ -105,7 +105,7 @@ conda = "envs/fgbio.yaml"
 # ---- upstream rule: map_primers (single-end primer fasta) -------------------
 # bwa mem v2.13.0 wrapper, sorting none. get_panel_primer_input returns the
 # single primers_fa1 string when primers_fa2 is empty; get_primer_extra
-# resolves to "-R '@RG\tID:uniform\tSM:uniform' -L 100" plus -T/-k when the
+# resolves to "-R '@RG\\tID:uniform\\tSM:uniform' -L 100" plus -T/-k when the
 # shortest primer is < 32/19 bp (computed from the fasta sequence lines).
 [[rules]]
 name = "map_primers"
@@ -128,7 +128,7 @@ extra=""
 if [ "$shortest" -lt 32 ]; then extra="$extra -T $((shortest - 2))"; fi
 if [ "$shortest" -lt 19 ]; then extra="$extra -k $shortest"; fi
 # shellcheck disable=SC2086
-bwa mem -t 8 -R '@RG\tID:uniform\tSM:uniform' -L 100 $extra \
+bwa mem -t 8 -R '@RG\\tID:uniform\\tSM:uniform' -L 100 $extra \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} \
   | samtools view -b > {output}
 test -s {output}) 2> {log}
@@ -166,7 +166,7 @@ extra=""
 if [ "$shortest" -lt 32 ]; then extra="$extra -T $((shortest - 2))"; fi
 if [ "$shortest" -lt 19 ]; then extra="$extra -k $shortest"; fi
 # shellcheck disable=SC2086
-bwa mem -t 8 -R '@RG\tID:uniform\tSM:uniform' -L 100 $extra \
+bwa mem -t 8 -R '@RG\\tID:uniform\\tSM:uniform' -L 100 $extra \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} {input[1]} \
   | samtools view -b > {output}
 test -s {output}) 2> {log}

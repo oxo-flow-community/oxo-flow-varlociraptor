@@ -117,7 +117,7 @@ output = ["results/consensus/SRR702070.consensus.pe.mapped.bam"]
 shell = """(set -euo pipefail
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
-bwa mem -t 8 -C -R '@RG\tID:SRR702070\tSM:SRR702070\tPL:ILLUMINA' \
+bwa mem -t 8 -C -R '@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA' \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} {input[1]} \
   | samtools sort --threads 7 -T "$tmpdir/bwa_sort" -o {output}
 test -s {output}) 2> {log}"""
@@ -147,7 +147,7 @@ output = ["results/consensus/SRR702070.consensus.se.mapped.bam"]
 shell = """(set -euo pipefail
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
-bwa mem -t 8 -C -R '@RG\tID:SRR702070\tSM:SRR702070\tPL:ILLUMINA' \
+bwa mem -t 8 -C -R '@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA' \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} \
   | samtools sort --threads 7 -T "$tmpdir/bwa_sort" -o {output}
 test -s {output}) 2> {log}"""

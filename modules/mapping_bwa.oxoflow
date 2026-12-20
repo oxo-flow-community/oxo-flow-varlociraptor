@@ -70,7 +70,7 @@ input = [
 ]
 output = ["results/mapped/bwa/SRR702070.bam"]
 shell = """(set -euo pipefail
-bwa mem -t 8 -R '@RG\tID:SRR702070\tSM:SRR702070\tPL:ILLUMINA' \
+bwa mem -t 8 -R '@RG\\tID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA' \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} {input[1]} \
   | samtools view -b > {output}
 test -s {output}) 2> {log}"""

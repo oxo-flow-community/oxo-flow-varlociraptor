@@ -25,14 +25,19 @@ def run_checker(root):
     )
 
 
-def mutation(relpath, old, new, expect, root):
+def mutation(relpath, old, new, expect, root, occurrence=1):
     path = root / relpath
     if not path.exists():
         return "missing file " + relpath
     original = path.read_text()
-    if old not in original:
-        return f"mutation anchor missing in {relpath}: {old[:60]}"
-    path.write_text(original.replace(old, new, 1))
+    start = 0
+    index = -1
+    for _ in range(occurrence):
+        index = original.find(old, start)
+        if index < 0:
+            return f"mutation anchor missing in {relpath} (occurrence {occurrence}): {old[:60]}"
+        start = index + len(old)
+    path.write_text(original[:index] + new + original[index + len(old):])
     try:
         proc = run_checker(root)
         if proc.returncode == 0:
@@ -49,6 +54,8 @@ def main():
         tmp = pathlib.Path(tmp_name)
         for rel in ("modules", "config", "envs", "scripts"):
             shutil.copytree(str(ROOT / rel), str(tmp / rel))
+        shutil.copytree(str(ROOT / "test" / "fixtures"), str(tmp / "test" / "fixtures"))
+        shutil.copy2(str(ROOT / "test" / "run.sh"), str(tmp / "test" / "run.sh"))
         for rel in ("README.md", "metadata.json"):
             shutil.copy2(str(ROOT / rel), str(tmp / rel))
         base = run_checker(tmp)
@@ -99,12 +106,43 @@ def main():
             ("modules/consensus.oxoflow", 'when = "config.consensus_activate && config.primers_activate"',
              'when = "config.consensus_activate"',
              "calc_consensus_reads_primers", "calc_consensus_reads_primers"),
+            # TOML-rendered read-group TAB regressions for all five bwa rules
+            ("modules/mapping_bwa.oxoflow", "RG=ID:SRR702070", "RG=ID:SRR702070", "PLACEHOLDER", "placeholder"),
         ]
+        # The five bwa rules each need their own occurrence-level mutation.
+        bs = "\\"
+        rg_cases = [
+            ("modules/mapping_bwa.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:SRR702070", f"bwa mem -t 8 -R '@RG{bs}tID:SRR702070", "map_reads_bwa", 1),
+            ("modules/primers.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:uniform", f"bwa mem -t 8 -R '@RG{bs}tID:uniform", "map_primers", 1),
+            ("modules/primers.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:uniform", f"bwa mem -t 8 -R '@RG{bs}tID:uniform", "map_primers_paired", 2),
+            ("modules/consensus.oxoflow", f"bwa mem -t 8 -C -R '@RG{bs}{bs}tID:SRR702070", f"bwa mem -t 8 -C -R '@RG{bs}tID:SRR702070", "map_consensus_reads_pe", 1),
+            ("modules/consensus.oxoflow", f"bwa mem -t 8 -C -R '@RG{bs}{bs}tID:SRR702070", f"bwa mem -t 8 -C -R '@RG{bs}tID:SRR702070", "map_consensus_reads_se", 2),
+            ("modules/fusion.oxoflow", "awk '/^Version: / { print $2; exit }'", "awk '/Arriba |^Version: / { print $NF; exit }'", "arriba", 1),
+        ]
+        # drop the placeholder marker case
+        cases = cases[:-1]
         for rel, old, new, expect, label in cases:
             problem = mutation(rel, old, new, expect, tmp)
             if problem:
                 print(f"mutation self-check failed ({label}): {problem}")
                 return 1
+
+        for rel, old, new, expect, occurrence in rg_cases:
+            problem = mutation(rel, old, new, expect, tmp, occurrence=occurrence)
+            if problem:
+                print(f"mutation self-check failed ({expect}): {problem}")
+                return 1
+
+        # Missing primer fixtures must be caught.
+        fixture = tmp / "test" / "fixtures" / "primers_fa2.fa"
+        saved_fixture = fixture.read_text()
+        fixture.unlink()
+        missing_fix = run_checker(tmp)
+        fixture.write_text(saved_fixture)
+        if missing_fix.returncode == 0 or "primer fixture" not in missing_fix.stdout:
+            print("mutation self-check failed: missing primer fixture not caught")
+            print(missing_fix.stdout)
+            return 1
 
         # An unused env file must be caught as well.
         unused = tmp / "envs" / "tabix.yaml"
@@ -116,7 +154,7 @@ def main():
             print(caught.stdout)
             return 1
 
-    print(f"  mutation self-checks caught all {len(cases) + 1} reverted audit fixes")
+    print(f"  mutation self-checks caught all {len(cases) + len(rg_cases) + 2} reverted audit fixes")
     return 0
 
 

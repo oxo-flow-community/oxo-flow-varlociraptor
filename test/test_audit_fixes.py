@@ -31,10 +31,25 @@ def load_module_path(path, name):
 
 CHECK = load_module_path(CHECKER, "check_audit_contracts")
 RULES = CHECK.load_rules(ROOT)
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
+    tomllib = None
 
 
 def shell_of(rule):
     return CHECK.shell_of(RULES[rule][1])
+
+
+def toml_shell(module, rule):
+    """Shell string exactly as the engine's TOML parser unescapes it."""
+    if tomllib is None:
+        raise unittest.SkipTest("tomllib (Python 3.11+) unavailable")
+    data = tomllib.loads((ROOT / "modules" / module).read_text())
+    for entry in data.get("rules", []):
+        if entry.get("name") == rule:
+            return entry.get("shell", "")
+    raise AssertionError(f"{module}: rule {rule} not found")
 
 
 class AnnotationFilterTest(unittest.TestCase):
@@ -303,6 +318,139 @@ class DownloadAndShellFailClosedTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
+    def bwa_reject_tab_script(self):
+        return """
+for a in "$@"; do
+  case "$a" in
+    *$'\t'*)
+      echo "the read group line contained literal <tab> characters -- replace with escaped tabs: \\t" >&2
+      exit 1
+      ;;
+  esac
+done
+printf '%s\\n' "$*" >> "$BWA_LOG"
+printf 'sam\\n'
+"""
+
+    def samtools_stub_script(self):
+        return """
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$a"; prev=""; continue; fi
+  if [ "$a" = "-o" ]; then prev="-o"; fi
+done
+cat > /dev/null
+if [ -n "$out" ]; then printf 'bamdata' > "$out"; else printf 'bamdata'; fi
+"""
+
+    def test_all_five_bwa_rules_reject_literal_tabs_after_toml_render(self):
+        cases = [
+            ("mapping_bwa.oxoflow", "map_reads_bwa", "SRR702070", ["r1.fq", "r2.fq"], "results/mapped/bwa/SRR702070.bam"),
+            ("primers.oxoflow", "map_primers", "uniform", ["primers.fa"], "results/primers/uniform_primers.bam"),
+            ("primers.oxoflow", "map_primers_paired", "uniform", ["primers1.fa", "primers2.fa"], "results/primers/uniform_primers.bam"),
+            ("consensus.oxoflow", "map_consensus_reads_pe", "SRR702070", ["c1.fq", "c2.fq"], "results/consensus/SRR702070.consensus.pe.mapped.bam"),
+            ("consensus.oxoflow", "map_consensus_reads_se", "SRR702070", ["c.se.fq"], "results/consensus/SRR702070.consensus.se.mapped.bam"),
+        ]
+        for module, rule, sample, input_names, output_rel in cases:
+            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as tmp_name:
+                shell = toml_shell(module, rule)
+                self.assertNotIn("\t", shell, f"{rule}: TOML-rendered shell has a literal TAB")
+                self.assertIn(f"@RG\\tID:{sample}", shell)
+                tmp = pathlib.Path(tmp_name)
+                bin_dir = tmp / "bin"
+                bin_dir.mkdir()
+                (tmp / "logs" / "bwa_mem").mkdir(parents=True)
+                self.make_tool(bin_dir, "bwa", self.bwa_reject_tab_script())
+                self.make_tool(bin_dir, "samtools", self.samtools_stub_script())
+                inputs = []
+                for name in input_names:
+                    path = tmp / name
+                    if name.endswith(".fa"):
+                        path.write_text(">p1\nACGTACGTACGTACGTACGTACGTACGTAC\n")
+                    else:
+                        path.write_text("dummy\n")
+                    inputs.append(path)
+                rendered = shell.replace("{input[0]}", str(inputs[0]))
+                if len(inputs) > 1:
+                    rendered = rendered.replace("{input[1]}", str(inputs[1]))
+                rendered = rendered.replace("{output}", str(tmp / output_rel))
+                rendered = rendered.replace("{log}", str(tmp / "logs" / "bwa_mem" / f"{rule}.log"))
+                # make relative output/log parent dirs referenced by the rule shell
+                (tmp / "results" / "mapped" / "bwa").mkdir(parents=True, exist_ok=True)
+                (tmp / "results" / "primers").mkdir(parents=True, exist_ok=True)
+                (tmp / "results" / "consensus").mkdir(parents=True, exist_ok=True)
+                blog = tmp / "bwa.log"
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", BWA_LOG=str(blog))
+                proc = subprocess.run(["bash", "-c", rendered], cwd=str(tmp), env=env, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                log_text = blog.read_text()
+                self.assertIn(f"@RG\\tID:{sample}", log_text)
+                self.assertNotIn("\t", log_text)
+                self.assertNotIn("detector", log_text)
+                self.assertTrue((tmp / output_rel).exists())
+
+    def test_arriba_version_probe_matches_real_help_format(self):
+        shell = toml_shell("fusion.oxoflow", "arriba")
+        self.assertIn("awk '/^Version: / { print $2; exit }'", shell)
+        self.assertNotIn("/Arriba |^Version:", shell)
+        help_texts = {
+            "real": "Arriba gene fusion detector\nUsage: arriba [options]\nVersion: 2.5.0\n",
+            "banner_only": "Arriba gene fusion detector\nUsage: arriba [options]\n",
+            "bad_version": "Arriba gene fusion detector\nVersion: detector\n",
+            "banner_numeric": "Arriba 2.5.0\n",
+        }
+        for mode, help_text in help_texts.items():
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp_name:
+                tmp = pathlib.Path(tmp_name)
+                bin_dir = tmp / "bin"
+                bin_dir.mkdir()
+                (tmp / "results" / "arriba").mkdir(parents=True)
+                help_file = tmp / "arriba_help.txt"
+                help_file.write_text(help_text)
+                arriba = bin_dir / "arriba"
+                arriba.write_text(
+                    "#!/usr/bin/env bash\n"
+                    "if [ \"$1\" = \"-h\" ]; then\n"
+                    "  cat \"$ARRIBA_HELP_FILE\"\n"
+                    "  exit 0\n"
+                    "fi\n"
+                    "printf '%s\\n' \"$*\" >> \"$ARRIBA_LOG\"\n"
+                    "out=\"\"; outd=\"\"; prev=\"\"\n"
+                    "for a in \"$@\"; do\n"
+                    "  if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; prev=\"\"; continue; fi\n"
+                    "  if [ \"$prev\" = \"-O\" ]; then outd=\"$a\"; prev=\"\"; continue; fi\n"
+                    "  if [ \"$a\" = \"-o\" ]; then prev=\"-o\"; fi\n"
+                    "  if [ \"$a\" = \"-O\" ]; then prev=\"-O\"; fi\n"
+                    "done\n"
+                    "mkdir -p \"$(dirname \"$out\")\" \"$(dirname \"$outd\")\"\n"
+                    "printf 'fusion\\n' > \"$out\"; printf 'discarded\\n' > \"$outd\"\n"
+                    "exit 0\n"
+                )
+                arriba.chmod(0o755)
+                log = tmp / "arriba.log"
+                cp = tmp / "conda"
+                rendered = shell.replace("{log}", str(tmp / "arriba_rule.log"))
+                rendered = rendered.replace("{output[0]}", str(tmp / "results" / "arriba" / "SRR702070.fusions.tsv"))
+                rendered = rendered.replace("{output[1]}", str(tmp / "results" / "arriba" / "SRR702070.fusions.discarded.tsv"))
+                env = dict(
+                    os.environ,
+                    PATH=f"{bin_dir}:{os.environ['PATH']}",
+                    ARRIBA_LOG=str(log),
+                    ARRIBA_HELP_FILE=str(help_file),
+                    CONDA_PREFIX=str(cp),
+                )
+                proc = subprocess.run(["bash", "-c", rendered], cwd=str(tmp), env=env, capture_output=True, text=True)
+                if mode == "real":
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    log_text = log.read_text()
+                    self.assertIn("blacklist_hg38_GRCh38_v2.5.0.tsv.gz", log_text)
+                    self.assertIn("known_fusions_hg38_GRCh38_v2.5.0.tsv.gz", log_text)
+                    self.assertNotIn("detector", log_text)
+                else:
+                    self.assertNotEqual(proc.returncode, 0, f"mode {mode} should fail the version probe")
+                    self.assertFalse(log.exists(), f"mode {mode} must fail before invoking arriba")
+
     def test_download_helper_success_failure_and_empty(self):
         helper = ROOT / "scripts" / "download_helpers.sh"
         with tempfile.TemporaryDirectory() as tmp:
@@ -388,13 +536,13 @@ class DownloadAndShellFailClosedTest(unittest.TestCase):
             self.assertFalse(wlog.exists())
 
     def test_map_primers_short_primer_flags_and_fasta_prefix(self):
-        shell = shell_of("map_primers")
+        shell = toml_shell("primers.oxoflow", "map_primers")
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             bin_dir = tmp / "bin"
             bin_dir.mkdir()
-            self.make_tool(bin_dir, "bwa", 'printf "%s\\n" "$*" >> "$BWA_LOG"; printf "sam\\n"\n')
-            self.make_tool(bin_dir, "samtools", 'cat > /dev/null; printf "bamdata"\n')
+            self.make_tool(bin_dir, "bwa", self.bwa_reject_tab_script())
+            self.make_tool(bin_dir, "samtools", self.samtools_stub_script())
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
 
             for primer, expected_flags in (("ACGTACGTAC", ["-T 8", "-k 10"]), ("A" * 40, [])):

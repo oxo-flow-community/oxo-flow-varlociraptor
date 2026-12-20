@@ -15,6 +15,11 @@ import pathlib
 import re
 import sys
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
+    tomllib = None
+
 SHELL_RE = re.compile(
     r'(?ms)^shell\s*=\s*(?:"""(.*?)"""|\'\'\'(.*?)\'\'\'|"((?:\\.|[^"\\])*)")\s*(?=\n)'
 )
@@ -30,6 +35,18 @@ def load_rules(root):
                 continue
             rules[name.group(1)] = (path.name, block)
     return rules
+
+
+def parsed_shells(root):
+    """Engine-equivalent shell strings after TOML unescaping."""
+    parsed = {}
+    if tomllib is None:
+        return parsed
+    for path in sorted((root / "modules").glob("*.oxoflow")):
+        data = tomllib.loads(path.read_text())
+        for rule in data.get("rules", []):
+            parsed[rule["name"]] = rule.get("shell", "")
+    return parsed
 
 
 def shell_of(block):
@@ -213,6 +230,31 @@ def check(root):
         err("calc_consensus_reads: default rule must be gated off when primers_activate")
     if "config.primers_activate" not in field(cons_primers, "when") or "results/trimmed/SRR702070.trimmed.bam" not in cons_primers:
         err("calc_consensus_reads_primers: missing primer-trimmed input twin")
+
+    # 6c. Engine-TOML-rendered bwa read groups must use escaped \\t, never TAB.
+    parsed = parsed_shells(root)
+    for name in (
+        "map_reads_bwa", "map_primers", "map_primers_paired",
+        "map_consensus_reads_pe", "map_consensus_reads_se",
+    ):
+        shell = parsed.get(name, "")
+        if not shell:
+            err(f"{name}: parsed shell missing (tomllib unavailable?)")
+            continue
+        if "\t" in shell:
+            err(f"{name}: TOML-rendered shell contains a literal TAB in bwa -R read group")
+        if "@RG\\tID:" not in shell:
+            err(f"{name}: TOML-rendered shell lacks escaped @RG\\tID read-group prefix")
+    # Arriba version probe must match only a numeric Version: line.
+    arriba_shell = parsed.get("arriba", "")
+    if "awk '/^Version: / { print $2; exit }'" not in arriba_shell:
+        err("arriba: version probe must match only ^Version: and print the numeric field")
+    if "/Arriba |^Version:" in arriba_shell:
+        err("arriba: version probe still matches the banner line")
+    if "grep -Eq '^[0-9]+(\\.[0-9]+)+$'" not in arriba_shell:
+        err("arriba: version probe lacks numeric validation")
+    if "printf '%s\\n'" not in arriba_shell:
+        err("arriba: printf newline is not TOML-escaped (rendered as a real newline)")
 
     # 7. Primer/bwa contract: .fasta index names, paired/single orientation,
     #    trimmed BAM wired into BQSR, consensus bwa gate and prefix.
@@ -450,6 +492,20 @@ def check(root):
     _, auto = require_rule("pangenome_autoindex")
     if "--threads 64" in shell_of(auto) or "--threads 24" not in shell_of(auto):
         err("pangenome_autoindex: shell --threads must match declared 24")
+
+    # Primer fixtures and engine-rendered shell checks must be present.
+    for fixture in ("primers_fa1.fa", "primers_fa2.fa"):
+        path = root / "test" / "fixtures" / fixture
+        if not path.exists() or path.stat().st_size == 0:
+            err(f"missing or empty primer fixture test/fixtures/{fixture}")
+    run_sh = (root / "test" / "run.sh").read_text()
+    for token in (
+        "test/fixtures/primers_fa1.fa",
+        "test/fixtures/primers_fa2.fa",
+        "test/check_rendered_shells.py",
+    ):
+        if token not in run_sh:
+            err(f"test/run.sh: missing required primer/rendered-shell assertion {token}")
 
     # 12. README/metadata documentation of the changed contracts.
     readme = (root / "README.md").read_text()

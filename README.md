@@ -447,7 +447,12 @@ reverting each fixed contract in a temporary copy and requiring failure.
 filter, primer BED/BEDPE orientation, mutational-context validation/exit
 status, sorting logic (when pandas is available), download helper success and
 failure paths, and fail-closed shell behavior (MAF converter failure,
-empty coding regions, failed delly download). When vembrane is on PATH,
+empty coding regions, failed delly download, Arriba version probing, and all
+five bwa read-group rules through the TOML-unparsed shells with a bwa stub
+that rejects literal tabs). `test/check_rendered_shells.py` reads the
+engine-rendered `oxo-flow debug` output to assert escaped read-group tabs and
+executes the rendered single/paired primer mapping shells against the tracked
+tiny fixtures `test/fixtures/primers_fa1.fa` and `primers_fa2.fa`. When vembrane is on PATH,
 `test/check_candidate_filter.py` runs the configured expression on the
 upstream high/moderate/low fixture and asserts HIGH and MODERATE records
 survive; otherwise it reports a skip.

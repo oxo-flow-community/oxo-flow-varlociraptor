@@ -144,8 +144,11 @@ output = [
 shell = """
 set -euo pipefail
 arriba_help=$(arriba -h 2>&1 || true)
-arriba_vers=$(printf '%s\n' "$arriba_help" | awk '/Arriba |^Version: / { print $NF; exit }')
-[ -n "$arriba_vers" ] || { echo "could not determine Arriba version from arriba -h" >&2; exit 1; }
+arriba_vers=$(printf '%s\\n' "$arriba_help" | awk '/^Version: / { print $2; exit }')
+if ! printf '%s\\n' "$arriba_vers" | grep -Eq '^[0-9]+(\\.[0-9]+)+$'; then
+  echo "could not determine Arriba version from arriba -h (got: ${arriba_vers:-empty})" >&2
+  exit 1
+fi
 arriba -x results/mapped/star/SRR702070.bam \
   -a resources/genome.dna.homo_sapiens.GRCh38.111.fasta \
   -g resources/annotation.gtf \

@@ -58,10 +58,10 @@ input = ["resources/annotation.gtf"]
 output = ["resources/coding_regions.bed.gz"]
 shell = """(set -euo pipefail
 cat {input} | \
-awk 'BEGIN { IFS = "\t"} { if ($3 == "exon") { print $0 } }' | \
+awk 'BEGIN { IFS = "\\t"} { if ($3 == "exon") { print $0 } }' | \
 grep 'transcript_biotype "protein_coding"' | \
 grep 'gene_biotype "protein_coding"' | \
-awk 'BEGIN { IFS = "\t"; OFS = "\t"} { print $1,$4-1,$5 }' | \
+awk 'BEGIN { IFS = "\\t"; OFS = "\\t"} { print $1,$4-1,$5 }' | \
 gzip > {output}
 gzip -t {output}
 [ "$(gzip -dc {output} | wc -l)" -gt 0 ]) 2> {log}"""
