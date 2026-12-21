@@ -369,7 +369,11 @@ covered by executed tests, static contract checks and mutation self-checks in
   offtarget-filtered BCF (and therefore depend on their producers). The default
   plan is 88/88 `run`, `optional_skipped=[]`, `missing_inputs=[]`, `runnable=true`;
   the gated target/burden/atomize/population plans were checked to contain no
-  skipped optional rules either.
+  skipped optional rules either. `test/run.sh` accepts both the engine 0.35 and
+  0.38 JSON plan schemas: 0.35 omits the top-level `runnable`/`optional_skipped`
+  keys, so the check asserts them when present and independently requires
+  `missing_inputs=[]`, no optional-skip reasons and 88/88 `run`; CI's pinned
+  v0.35.0 and the local 0.38.0 both pass.
 - **Environment closure**: the audited env specs (`datavzrd`, `ensembl`,
   `filter_reads`, `chm_eval_sample`, `siglasso`) pin the complete exact
   linux-64 closure (`channel::name=version=build`); unused `jannovar` and

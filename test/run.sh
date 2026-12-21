@@ -599,16 +599,22 @@ grep -qE 'Summary: 88 rules' /tmp/oxo-dryrun-$$.txt \
     || { echo "default plan count changed from 88 rules"; exit 1; }
 echo "  default plan 88 rules"
 
-echo "==> clean-tree dry-run reproducibility (engine 0.38 JSON plan)"
+echo "==> clean-tree dry-run reproducibility (engine 0.35/0.38 JSON plan)"
 # No rule may be reported as skipped for missing optional inputs on a clean
 # tree: every scheduled rule's inputs are planned outputs or existing
 # resources. The four former optional="any" rules must be runnable.
+# Engine 0.35's JSON plan omits the top-level `runnable`/`optional_skipped`
+# keys (0.38 adds them); assert those keys when present and independently
+# require empty missing_inputs, no optional-skip reasons and 88/88 `run`.
 "$OXO" dry-run main.oxoflow --samples first:1 --json > /tmp/oxo-dryrun-json-$$.json 2>/dev/null
 python3 - /tmp/oxo-dryrun-json-$$.json <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1]))
-if not plan.get("runnable"):
-    sys.exit("clean-tree plan: not runnable")
+if "runnable" in plan:
+    if not plan["runnable"]:
+        sys.exit("clean-tree plan: not runnable")
+elif plan.get("blocked"):
+    sys.exit(f"clean-tree plan: blocked {plan['blocked']}")
 if plan.get("missing_inputs"):
     sys.exit(f"clean-tree plan: missing_inputs {plan['missing_inputs']}")
 if plan.get("optional_skipped"):
@@ -616,6 +622,12 @@ if plan.get("optional_skipped"):
 bad = [(p["name"], p.get("reason")) for p in plan["plan"] if p["status"] != "run"]
 if bad:
     sys.exit(f"clean-tree plan: non-run rules {bad}")
+opt_reasons = [
+    p["name"] for p in plan["plan"]
+    if "optional" in str(p.get("reason", "")).lower()
+]
+if opt_reasons:
+    sys.exit(f"clean-tree plan: optional-input skip reasons {opt_reasons}")
 must_run = {
     "regions::filter_group_regions_expanded",
     "candidate_calling::scatter_candidates_freebayes",
