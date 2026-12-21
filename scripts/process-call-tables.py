@@ -1,17 +1,22 @@
 """Postprocess the vembrane variants table for the datavzrd report.
 
 Port of the upstream workflow/scripts/process-call-tables.py (MIT,
-snakemake-workflows dna-seq-varlociraptor v6.11.4), adapted to argv:
+snakemake-workflows dna-seq-varlociraptor v6.13.1), adapted to argv:
   process-call-tables.py CALLS.parquet --output OUT.parquet --sorting '[...]' --log LOG
+      [--population-db POPULATION_DB.bcf]
 
-The population-db annotation is not ported (population db is not activated in
-the default config). The script keeps the upstream column semantics:
-canonical/ManE+Clinical transcript rows, probability column cleanup and VAF
-binning. The call tables are parquet since upstream v6.11.0 (list-valued
-vembrane columns need no TSV string encoding anymore; the float formatting
-pre-pass of v6.10.0 was dropped upstream in the same step — the report
-applies per-column display precision instead).
+The script keeps the upstream column semantics: canonical/ManE+Clinical
+transcript rows, probability column cleanup, VAF binning, and when
+--population-db is given (upstream `population_db` input, present for the
+gated population_db_activate branch) per-sample population allele frequencies
+in the `population` report column (upstream PopulationDb.annotate_row). The
+call tables are parquet since upstream v6.11.0 (list-valued vembrane columns
+need no TSV string encoding anymore; the float formatting pre-pass of v6.10.0
+was dropped upstream in the same step — the report applies per-column display
+precision instead).
 """
+
+from typing import Generator
 
 import argparse
 import json
@@ -19,6 +24,7 @@ import sys
 
 import numpy as np
 import pandas as pd
+import pysam
 
 PROB_EPSILON = 0.01  # columns with all probabilities below will be dropped
 
@@ -137,6 +143,64 @@ def bin_max_vaf(df, samples):
     return df
 
 
+class PopulationDb:
+    """Annotate a call with per-sample population AFs (upstream verbatim)."""
+
+    def __init__(self, path):
+        self.contig = None
+        self.pos = None
+        self._variants = None
+        self.bcf = pysam.VariantFile(path)
+
+    def variants(
+        self, contig: str, pos: int, alt: str
+    ) -> Generator[pysam.VariantRecord, None, None]:
+        """Return variants at given position"""
+        if not self._is_in_interval(contig, pos):
+            self.contig = contig
+            self.pos = pos
+            self._variants = self._load_variants()
+        for variant in self._variants:
+            if variant.pos == pos and variant.alts[0] == alt:
+                yield variant
+            if variant.pos > pos:
+                break
+
+    def annotate_row(self, row):
+        # TODO: deal with SVs
+        db_vars = self.variants(
+            row["chromosome"], row["position"], row["alternative allele"]
+        )
+        return ",".join(
+            [
+                f"{name}:{sample['AF'][0]:0.2f}"
+                for variant in db_vars
+                for name, sample in zip(
+                    self.bcf.header.samples, variant.samples.values()
+                )
+                if sample["AF"][0] and sample["AF"][0] > 0.0
+            ]
+        )
+
+    def _load_variants(self):
+        # Upstream caches the pysam fetch iterator across queries inside the
+        # 1 kb window; a query that breaks on the next variant leaves that
+        # variant consumed for the following query. Materialize the window so
+        # every call in the interval sees the same records.
+        return list(self.bcf.fetch(str(self.contig), self.pos - 1, self.end))
+
+    @property
+    def end(self):
+        return self.pos + 1000
+
+    def _is_in_interval(self, contig: str, pos: int):
+        return (
+            self.pos is not None
+            and self.contig == contig
+            and self.pos <= pos <= self.end
+        )
+
+
 def select_spliceai_effect(calls):
     spliceai_columns = calls.filter(regex="^spliceai ", axis=1)
     max_spliceai_effects = (
@@ -152,13 +216,18 @@ def select_spliceai_effect(calls):
     return calls
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("calls", help="Input variants table parquet (vembrane output)")
     parser.add_argument("--output", required=True, help="Output parquet")
     parser.add_argument("--sorting", required=True, help="JSON list of columns to sort by")
     parser.add_argument("--log", required=True, help="Log file (stderr redirect)")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--population-db",
+        default=None,
+        help="Cleaned population BCF (population_db_activate branch); adds the `population` column",
+    )
+    args = parser.parse_args(argv)
 
     if args.log:
         sys.stderr = open(args.log, "w")
@@ -196,6 +265,12 @@ def main():
 
     if calls.columns.str.endswith(": allele frequency").any():
         calls = bin_max_vaf(calls, samples)
+
+    if args.population_db and not calls.empty:
+        population_db = PopulationDb(args.population_db)
+        calls["population"] = calls.apply(
+            population_db.annotate_row, axis="columns"
+        ).replace("", np.nan)
 
     if not calls.empty:
         # these below only work on non empty dataframes

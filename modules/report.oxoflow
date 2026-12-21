@@ -36,6 +36,11 @@
 #   * process_call_tables receives the upstream default sort order
 #     [binned max vaf, impact, revel] (config/config.yaml calling/fdr-control/
 #     events/some_id/sort) instead of the previously disabled empty list.
+#   * process_call_tables's upstream conditional population-db input
+#     (get_cleaned_population_db) is modeled as exclusive when-gated twins:
+#     process_call_tables (population_db_activate=false, no population input)
+#     and process_call_tables_population (true, cleaned DB + index input,
+#     --population-db script flag) on the same output.
 #   * The datavzrd rules declare their variables.json files as inputs so edits
 #     to report parameters invalidate the rule instead of silently reusing an
 #     old report.
@@ -45,13 +50,44 @@ name = "report"
 
 # ---- upstream rule: process_call_tables -------------------------------------
 # v6.11.0: the call tables moved to parquet (input and output).
+# Upstream input population_db=get_cleaned_population_db() (+ index) is []
+# while population/db is inactive and results/population_db.cleaned.bcf(+.csi)
+# when it is active. oxo-flow has no conditional input list, so the two
+# exclusive branches are modeled as when-gated twins on the same output:
+# the default rule (no population db) and process_call_tables_population
+# (population_db_activate=true, consumes the cleaned DB + index and passes
+# --population-db so the script annotates the upstream `population` column).
 [[rules]]
 name = "process_call_tables"
 description = "Postprocess the variants table (scripts/process-call-tables.py)"
+when = "!config.population_db_activate"
 input = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet"]
 output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"]
 shell = """
 python scripts/process-call-tables.py {input[0]} --output {output} --sorting '["binned max vaf", "impact", "revel"]' --log {log}
+"""
+log = "logs/process_call_tables/SRR702070_group.some_id.log"
+
+[rules.environment]
+conda = "envs/pystats.yaml"
+
+# ---- upstream rule: process_call_tables (population db branch) --------------
+# population_db_activate=true: structured population-db annotation
+# (upstream PopulationDb.annotate_row, population DB input + index). The
+# cleaned DB is produced by population::clean_population_db and indexed by
+# population::bcf_index_cleaned_db, so the rule waits for both.
+[[rules]]
+name = "process_call_tables_population"
+description = "Postprocess the variants table with population-db AF annotation (scripts/process-call-tables.py --population-db)"
+when = "config.population_db_activate"
+input = [
+    "results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet",
+    "results/population_db.cleaned.bcf",
+    "results/population_db.cleaned.bcf.csi",
+]
+output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"]
+shell = """
+python scripts/process-call-tables.py {input[0]} --population-db {input[1]} --output {output} --sorting '["binned max vaf", "impact", "revel"]' --log {log}
 """
 log = "logs/process_call_tables/SRR702070_group.some_id.log"
 

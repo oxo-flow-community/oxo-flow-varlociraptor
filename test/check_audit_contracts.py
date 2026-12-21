@@ -507,6 +507,60 @@ def check(root):
         if token not in run_sh:
             err(f"test/run.sh: missing required primer/rendered-shell assertion {token}")
 
+    # 11b. Clean-tree reproducibility: no optional="any" rule may skip its
+    # planned inputs (engine 0.38 reports them as `optional inputs missing` on
+    # a clean tree); conditional target_regions and population-db inputs are
+    # modeled as exclusive when-gated twins on shared outputs.
+    for path in [root / "main.oxoflow", *sorted((root / "modules").glob("*.oxoflow"))]:
+        if path.exists() and 'optional = "any"' in path.read_text():
+            err(f"{path.name}: optional=\"any\" remains (clean-tree dry-run skips planned inputs)")
+    _, pc = require_rule("process_call_tables")
+    if "!config.population_db_activate" not in field(pc, "when"):
+        err("process_call_tables: default twin must gate !config.population_db_activate")
+    if "--population-db" in shell_of(pc):
+        err("process_call_tables: default twin must not pass --population-db")
+    _, pcp = require_rule("process_call_tables_population")
+    if "config.population_db_activate" not in field(pcp, "when"):
+        err("process_call_tables_population: must gate config.population_db_activate")
+    for token in ("results/population_db.cleaned.bcf", "results/population_db.cleaned.bcf.csi"):
+        if token not in pcp:
+            err(f"process_call_tables_population: input {token} missing")
+    if "--population-db {input[1]}" not in shell_of(pcp):
+        err("process_call_tables_population: shell must pass --population-db {input[1]}")
+    if field(pcp, "output") != field(pc, "output"):
+        err("process_call_tables_population: output must match the default twin")
+    pct = (root / "scripts" / "process-call-tables.py").read_text()
+    for token in ("class PopulationDb", "--population-db", "import pysam"):
+        if token not in pct:
+            err(f"process-call-tables.py: missing {token}")
+    if "population-db annotation is not ported" in pct:
+        err("process-call-tables.py: stale 'not ported' docstring")
+    for name, gate in (
+        ("filter_group_regions_expanded", "len(config.target_regions) == 0"),
+        ("filter_group_regions_covered", "len(config.target_regions) == 0"),
+        ("filter_group_regions_expanded_targets", "len(config.target_regions) > 0"),
+        ("filter_group_regions_covered_targets", "len(config.target_regions) > 0"),
+    ):
+        _, block = require_rule(name)
+        if gate not in field(block, "when"):
+            err(f"{name}: missing gate {gate}")
+        if "target_regions/target_regions.bed" in block and "targets" not in name:
+            err(f"{name}: default twin must not declare the target BED input")
+        if "targets" in name and "target_regions/target_regions.bed" not in block:
+            err(f"{name}: target twin must declare the target BED input")
+    for name, gate in (
+        ("scatter_candidates_freebayes", "!config.calling_atomize && len(config.target_regions) == 0"),
+        ("scatter_candidates_freebayes_atomized", "config.calling_atomize && len(config.target_regions) == 0"),
+        ("scatter_candidates_freebayes_targets", "len(config.target_regions) > 0"),
+        ("scatter_candidates_delly", "len(config.target_regions) == 0"),
+        ("scatter_candidates_delly_targets", "len(config.target_regions) > 0"),
+    ):
+        _, block = require_rule(name)
+        if gate not in field(block, "when"):
+            err(f"{name}: missing gate {gate}")
+        if "targets" in name and "filtered/SRR702070_group/SRR702070_group.bcf" not in block:
+            err(f"{name}: target twin must consume the offtarget-filtered BCF")
+
     # 12. README/metadata documentation of the changed contracts.
     readme = (root / "README.md").read_text()
     if "34-column" in readme:
@@ -516,11 +570,14 @@ def check(root):
     metadata = json.loads((root / "metadata.json").read_text())
     if "34-column" in metadata.get("description", ""):
         err("metadata.json description still says 34-column")
-    if metadata.get("rule_count") != 209:
-        err(f"metadata.json rule_count must be 209, got {metadata.get('rule_count')}")
+    if metadata.get("rule_count") != 214:
+        err(f"metadata.json rule_count must be 214, got {metadata.get('rule_count')}")
     for rule_name in (
         "merge_trimmed_fastqs_r1_trimmed", "mark_duplicates_star",
         "map_primers_paired", "recalibrate_base_qualities_primers",
+        "process_call_tables_population", "filter_group_regions_expanded_targets",
+        "filter_group_regions_covered_targets", "scatter_candidates_freebayes_targets",
+        "scatter_candidates_delly_targets",
     ):
         if rule_name not in metadata.get("scope", []):
             err(f"metadata.json scope missing new rule {rule_name}")
