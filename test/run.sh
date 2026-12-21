@@ -152,15 +152,39 @@ if grep -qE "^  [0-9]+\. ref::pangenome_autoindex  \[" /tmp/oxo-dryrun-autoindex
 fi
 grep -qE "^  [0-9]+\. mapping::map_reads_vg[^ ]*  \[run" /tmp/oxo-dryrun-autoindex-gate-$$.txt \
     || { echo "autoindex gate: mapping::map_reads_vg not scheduled"; exit 1; }
-for f in \
-    resources/pangenome.homo_sapiens.GRCh38.dist \
-    resources/pangenome.homo_sapiens.GRCh38.shortread.withzip.min \
-    resources/pangenome.homo_sapiens.GRCh38.longread.withzip.min \
-    resources/pangenome.homo_sapiens.GRCh38.shortread.zipcodes \
-    resources/pangenome.homo_sapiens.GRCh38.longread.zipcodes; do
-    grep -qF "     input ✓: $f" /tmp/oxo-dryrun-autoindex-gate-$$.txt \
-        || { echo "autoindex gate: $f not reported as satisfied input"; exit 1; }
-done
+# oxo-flow 0.38 dropped the per-rule "input ✓:" text lines from dry-run;
+# the JSON plan keeps the expanded input list. Prefer JSON when available and
+# fall back to the older text lines for pinned engines.
+if "$OXO" dry-run .autoindex-gate-test-tmp.oxoflow --samples first:1 --json \
+    > /tmp/oxo-dryrun-autoindex-gate-$$.json 2>/dev/null; then
+    python3 - /tmp/oxo-dryrun-autoindex-gate-$$.json <<'PY'
+import json, sys
+plan = json.load(open(sys.argv[1]))["plan"]
+rule = next((p for p in plan if p["name"] == "mapping::map_reads_vg"), None)
+if rule is None or rule["status"] != "run":
+    sys.exit("autoindex gate JSON: mapping::map_reads_vg not runnable")
+want = [
+    "resources/pangenome.homo_sapiens.GRCh38.dist",
+    "resources/pangenome.homo_sapiens.GRCh38.shortread.withzip.min",
+    "resources/pangenome.homo_sapiens.GRCh38.longread.withzip.min",
+    "resources/pangenome.homo_sapiens.GRCh38.shortread.zipcodes",
+    "resources/pangenome.homo_sapiens.GRCh38.longread.zipcodes",
+]
+missing = [f for f in want if f not in rule["inputs_expanded"]]
+if missing:
+    sys.exit(f"autoindex gate JSON: inputs_expanded missing {missing}")
+PY
+else
+    for f in \
+        resources/pangenome.homo_sapiens.GRCh38.dist \
+        resources/pangenome.homo_sapiens.GRCh38.shortread.withzip.min \
+        resources/pangenome.homo_sapiens.GRCh38.longread.withzip.min \
+        resources/pangenome.homo_sapiens.GRCh38.shortread.zipcodes \
+        resources/pangenome.homo_sapiens.GRCh38.longread.zipcodes; do
+        grep -qF "     input ✓: $f" /tmp/oxo-dryrun-autoindex-gate-$$.txt \
+            || { echo "autoindex gate: $f not reported as satisfied input"; exit 1; }
+    done
+fi
 autoindex_cleanup
 trap - EXIT
 echo "  default lists the rule; gated plan omits it and map_reads_vg sees the five staged inputs"
@@ -480,7 +504,7 @@ echo "  MAF variants/fusions gated on calling metadata; MAX_AF retained"
 
 # population / plugins / benchmarking / bwa / burden / signatures
 for spec in \
-  "population_db_activate:population::clean_population_db population::gather_annotated_calls population::population_filter_variants population::population_db_update" \
+  "population_db_activate:population::clean_population_db population::gather_annotated_calls population::population_filter_variants population::population_db_update report::process_call_tables_population" \
   "plugins_activate:plugins::download_cadd_scores_for_vep" \
   "benchmarking_activate:benchmarking::chm_eval_sample benchmarking::chm_namesort benchmarking::chm_to_fastq benchmarking::chm_eval_kit benchmarking::chromosome_map" \
   "bwa_align_activate:mapping_bwa::bwa_index mapping_bwa::map_reads_bwa mapping::sort_alignments_bwa mapping::mark_duplicates_bwa" \
@@ -499,6 +523,24 @@ done
 if grep -qE "^  [0-9]+\. benchmarking::(gather_benchmark_calls|chm_eval|rename_chromosomes)  \[run" /tmp/oxo-dryrun-benchmarking_activate-$$.txt; then
     echo "benchmarking branch: unported chm sample orphan rules unexpectedly targeted"; exit 1
 fi
+# Population annotation branch: the default process_call_tables twin is off,
+# the population twin consumes the cleaned DB + index and passes
+# --population-db. The default plan keeps the plain twin.
+if grep -qE "^  [0-9]+\. report::process_call_tables  \[run" /tmp/oxo-dryrun-population_db_activate-$$.txt; then
+    echo "population branch: default process_call_tables unexpectedly scheduled"; exit 1
+fi
+if grep -qE "^  [0-9]+\. report::process_call_tables_population  \[run" /tmp/oxo-dryrun-$$.txt; then
+    echo "default plan: process_call_tables_population unexpectedly scheduled"; exit 1
+fi
+grep -qE "^  [0-9]+\. report::process_call_tables  \[run" /tmp/oxo-dryrun-$$.txt \
+    || { echo "default plan: process_call_tables not scheduled"; exit 1; }
+sed -e 's/^population_db_activate = false$/population_db_activate = true/' main.oxoflow > .pop-branch-debug-tmp.oxoflow
+trap 'rm -f .pop-branch-debug-tmp.oxoflow' EXIT
+"$OXO" debug .pop-branch-debug-tmp.oxoflow > /tmp/oxo-debug-population-$$.txt 2>&1
+grep -qF -- '--population-db results/population_db.cleaned.bcf' /tmp/oxo-debug-population-$$.txt \
+    || { echo "population branch: --population-db cleaned DB flag missing"; exit 1; }
+rm -f .pop-branch-debug-tmp.oxoflow
+trap - EXIT
 grep -qF 'GRCh38.111.fasta.amb' /tmp/oxo-dryrun-bwa_align_activate-$$.txt \
     || { echo "bwa branch: .fasta index outputs missing from plan"; exit 1; }
 if grep -qE "^  [0-9]+\. mapping::(map_reads_vg|sort_alignments|mark_duplicates)  \[run" /tmp/oxo-dryrun-bwa_align_activate-$$.txt; then
@@ -536,26 +578,63 @@ Path('.tr-audit-tmp.oxoflow').write_text(t.replace(old, new, 1))
 PY
 trap 'rm -f .target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed .tr-audit-tmp.oxoflow' EXIT
 "$OXO" dry-run .tr-audit-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-tr-$$.txt 2>&1
-for rule in regions::get_target_regions regions::filter_group_regions_expanded candidate_calling::filter_offtarget_variants_freebayes candidate_calling::filter_offtarget_variants_delly; do
+for rule in regions::get_target_regions regions::filter_group_regions_expanded_targets candidate_calling::filter_offtarget_variants_freebayes candidate_calling::filter_offtarget_variants_delly candidate_calling::scatter_candidates_freebayes_targets candidate_calling::scatter_candidates_delly_targets; do
     grep -qE "^  [0-9]+\. ${rule}([^ ]*)?  \[run" /tmp/oxo-dryrun-tr-$$.txt \
         || { echo "target_regions list branch: ${rule} not scheduled"; exit 1; }
 done
+if grep -qE "^  [0-9]+\. (regions::filter_group_regions_expanded|candidate_calling::scatter_candidates_freebayes|candidate_calling::scatter_candidates_delly)  \[run" /tmp/oxo-dryrun-tr-$$.txt; then
+    echo "target_regions list branch: no-target twin unexpectedly scheduled"; exit 1
+fi
 "$OXO" debug .tr-audit-tmp.oxoflow > /tmp/oxo-debug-tr-$$.txt 2>&1
 grep -qF '.target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed' /tmp/oxo-debug-tr-$$.txt \
     || { echo "target_regions list branch: merged cat inputs not expanded"; exit 1; }
+grep -qF 'bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed' /tmp/oxo-debug-tr-$$.txt \
+    || { echo "target_regions list branch: region intersect command missing"; exit 1; }
 rm -f .target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed .tr-audit-tmp.oxoflow
 trap - EXIT
-echo "  target_regions list merges both BEDs and filters regions/candidates"
+echo "  target_regions list merges both BEDs; target twins filter regions/candidates; no-target twins off"
 
 echo "==> default plan stays at 88 rules after branch target additions"
 grep -qE 'Summary: 88 rules' /tmp/oxo-dryrun-$$.txt \
     || { echo "default plan count changed from 88 rules"; exit 1; }
 echo "  default plan 88 rules"
 
+echo "==> clean-tree dry-run reproducibility (engine 0.38 JSON plan)"
+# No rule may be reported as skipped for missing optional inputs on a clean
+# tree: every scheduled rule's inputs are planned outputs or existing
+# resources. The four former optional="any" rules must be runnable.
+"$OXO" dry-run main.oxoflow --samples first:1 --json > /tmp/oxo-dryrun-json-$$.json 2>/dev/null
+python3 - /tmp/oxo-dryrun-json-$$.json <<'PY'
+import json, sys
+plan = json.load(open(sys.argv[1]))
+if not plan.get("runnable"):
+    sys.exit("clean-tree plan: not runnable")
+if plan.get("missing_inputs"):
+    sys.exit(f"clean-tree plan: missing_inputs {plan['missing_inputs']}")
+if plan.get("optional_skipped"):
+    sys.exit(f"clean-tree plan: optional_skipped {plan['optional_skipped']}")
+bad = [(p["name"], p.get("reason")) for p in plan["plan"] if p["status"] != "run"]
+if bad:
+    sys.exit(f"clean-tree plan: non-run rules {bad}")
+must_run = {
+    "regions::filter_group_regions_expanded",
+    "candidate_calling::scatter_candidates_freebayes",
+    "candidate_calling::scatter_candidates_delly",
+}
+names = {p["name"] for p in plan["plan"]}
+missing = sorted(must_run - names)
+if missing:
+    sys.exit(f"clean-tree plan: formerly optional rules not scheduled {missing}")
+if len(plan["plan"]) != 88:
+    sys.exit(f"clean-tree plan: expected 88 rules, got {len(plan['plan'])}")
+PY
+echo "  clean-tree plan: 88/88 run, no optional/missing skips, runnable"
+
 echo "==> audit contracts and executed tests"
 python3 -I test/check_audit_contracts.py
 python3 -I test/test_audit_contracts.py
 python3 -I test/test_audit_fixes.py
+python3 -I test/test_population_annotation.py
 
 echo "==> docs/config drift guards"
 # Frozen single-sample contract: README must state the supported sample id and

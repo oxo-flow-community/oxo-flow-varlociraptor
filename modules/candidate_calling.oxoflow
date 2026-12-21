@@ -251,25 +251,19 @@ conda = "envs/bcftools.yaml"
 # scatter_candidates input: the offtarget-filtered BCF when target_regions is
 # set, else get_fixed_candidate_calls — which since v6.11.1 returns the
 # ATOMIZED fixed calls for caller=freebayes when calling/atomize is on. The
-# port models the two exclusive branches as when-gated twins (the atomized
-# twin below); the shell-side filtered/fixed switch is unchanged.
+# port models the exclusive input selection as when-gated twins on the same
+# output (no optional="any"): the plain rule (no targets, non-atomized), the
+# atomized twin (no targets, atomize on), and the *_targets twin (targets set,
+# consumes the filtered BCF produced by filter_offtarget_variants_*).
 [[rules]]
 name = "scatter_candidates_freebayes"
-description = "Split candidate VCF into calling chunks with rbt vcf-split (1 chunk; offtarget-filtered input under target regions, as upstream)"
-when = "!config.calling_atomize || len(config.target_regions) > 0"
-input = [
-    "results/candidate-calls/freebayes/filtered/SRR702070_group/SRR702070_group.bcf",
-    "results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.bcf",
-]
+description = "Split candidate VCF into calling chunks with rbt vcf-split (1 chunk; fixed candidates, no target regions)"
+when = "!config.calling_atomize && len(config.target_regions) == 0"
+input = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.bcf"]
 output = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.0.bcf"]
-optional = "any"
 shell = """
 (set -euo pipefail
-infile=results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.bcf
-if [ -n "{config.target_regions}" ]; then
-    infile=results/candidate-calls/freebayes/filtered/SRR702070_group/SRR702070_group.bcf
-fi
-rbt vcf-split "$infile" {output}
+rbt vcf-split {input[0]} {output}
 test -s {output}) 2> {log}
 """
 log = "logs/scatter-candidates/freebayes/SRR702070_group/SRR702070_group.log"
@@ -291,7 +285,7 @@ input = ["results/atomized-candidate-calls/freebayes/SRR702070_group/SRR702070_g
 output = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.0.bcf"]
 shell = """
 (set -euo pipefail
-rbt vcf-split results/atomized-candidate-calls/freebayes/SRR702070_group/SRR702070_group.bcf {output}
+rbt vcf-split {input[0]} {output}
 test -s {output}) 2> {log}
 """
 log = "logs/scatter-candidates/freebayes/SRR702070_group/SRR702070_group.atomized.log"
@@ -299,26 +293,57 @@ log = "logs/scatter-candidates/freebayes/SRR702070_group/SRR702070_group.atomize
 [rules.environment]
 conda = "envs/rbt.yaml"
 
+# ---- upstream rule: scatter_candidates (freebayes, target_regions branch) --
+# target_regions set: scatter consumes the offtarget-filtered BCF (producer
+# filter_offtarget_variants_freebayes), as upstream.
+[[rules]]
+name = "scatter_candidates_freebayes_targets"
+description = "Split offtarget-filtered freebayes candidates into calling chunks with rbt vcf-split (1 chunk; target_regions branch)"
+when = "len(config.target_regions) > 0"
+input = ["results/candidate-calls/freebayes/filtered/SRR702070_group/SRR702070_group.bcf"]
+output = ["results/candidate-calls/freebayes/SRR702070_group/SRR702070_group.0.bcf"]
+shell = """
+(set -euo pipefail
+rbt vcf-split {input[0]} {output}
+test -s {output}) 2> {log}
+"""
+log = "logs/scatter-candidates/freebayes/SRR702070_group/SRR702070_group.targets.log"
+
+[rules.environment]
+conda = "envs/rbt.yaml"
+
 # ---- upstream rule: scatter_candidates (delly) -----------------------------
 [[rules]]
 name = "scatter_candidates_delly"
-description = "Split candidate VCF into calling chunks with rbt vcf-split (1 chunk; offtarget-filtered input under target regions, as upstream)"
-input = [
-    "results/candidate-calls/delly/filtered/SRR702070_group/SRR702070_group.bcf",
-    "results/candidate-calls/delly/SRR702070_group/SRR702070_group.no_bnds.bcf",
-]
+description = "Split candidate VCF into calling chunks with rbt vcf-split (1 chunk; fixed candidates, no target regions)"
+when = "len(config.target_regions) == 0"
+input = ["results/candidate-calls/delly/SRR702070_group/SRR702070_group.no_bnds.bcf"]
 output = ["results/candidate-calls/delly/SRR702070_group/SRR702070_group.0.bcf"]
-optional = "any"
 shell = """
 (set -euo pipefail
-infile=results/candidate-calls/delly/SRR702070_group/SRR702070_group.no_bnds.bcf
-if [ -n "{config.target_regions}" ]; then
-    infile=results/candidate-calls/delly/filtered/SRR702070_group/SRR702070_group.bcf
-fi
-rbt vcf-split "$infile" {output}
+rbt vcf-split {input[0]} {output}
 test -s {output}) 2> {log}
 """
 log = "logs/scatter-candidates/delly/SRR702070_group/SRR702070_group.log"
+
+[rules.environment]
+conda = "envs/rbt.yaml"
+
+# ---- upstream rule: scatter_candidates (delly, target_regions branch) ------
+# target_regions set: scatter consumes the offtarget-filtered BCF (producer
+# filter_offtarget_variants_delly), as upstream.
+[[rules]]
+name = "scatter_candidates_delly_targets"
+description = "Split offtarget-filtered delly candidates into calling chunks with rbt vcf-split (1 chunk; target_regions branch)"
+when = "len(config.target_regions) > 0"
+input = ["results/candidate-calls/delly/filtered/SRR702070_group/SRR702070_group.bcf"]
+output = ["results/candidate-calls/delly/SRR702070_group/SRR702070_group.0.bcf"]
+shell = """
+(set -euo pipefail
+rbt vcf-split {input[0]} {output}
+test -s {output}) 2> {log}
+"""
+log = "logs/scatter-candidates/delly/SRR702070_group/SRR702070_group.targets.log"
 
 [rules.environment]
 conda = "envs/rbt.yaml"

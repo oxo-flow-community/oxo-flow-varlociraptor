@@ -187,9 +187,9 @@ alignment to splice-aware STAR (`fusion::star_index`/`star_align`, then
 then GATK SplitNCigarReads and split-BAM-sourced BQSR. Gated branch terminal
 outputs are marked `target = true`, so activating a branch key joins that
 branch to a default no-`-t` plan.
-`oxo-flow validate` counts every rule unconditionally: 209 rules / 459
+`oxo-flow validate` counts every rule unconditionally: 214 rules / 472
 dependencies (88 rules execute on the default path alone; the executor skips
-the 121 gated/alternative rules at run time when their key is `false`).
+the 126 gated/alternative rules at run time when their key is `false`).
 
 ### Configuration
 
@@ -257,7 +257,7 @@ somalier swap chain, off by default like upstream). All default to off /
 | `modules/trimming.oxoflow` | SRA download + fastp | `envs/sra_tools.yaml` + `envs/fastp.yaml`; leaves are targets and trimmed mates feed `mapping::merge_trimmed_fastqs_*_trimmed` |
 | `modules/primers.oxoflow` | fgbio primer flow | primer panel frozen to `uniform`; needs `bwa_index` with `.fasta` index files; supports single (`primers_fa1`) and paired (`primers_fa1`+`primers_fa2`) branches; trimmed BAM feeds the primer-aware BQSR twins |
 | `modules/maf.oxoflow` | vcf2maf.pl export | variants/fusions pairs gate on the group's `calling` metadata and are targets when `maf_activate` is on; fusions producer is the gated `filtering::merge_calls_fusions` |
-| `modules/population.oxoflow` | population-db filter/update + `gather_annotated_calls` | db read as-is, no input edge (upstream `before_update` flag); annotated-callset selection via `config.annotation_selection` |
+| `modules/population.oxoflow` | population-db filter/update + `gather_annotated_calls` | db read as-is, no input edge (upstream `before_update` flag); annotated-callset selection via `config.annotation_selection`; feeds `report::process_call_tables_population` (cleaned DB + index → `population` report column) |
 | `modules/plugins.oxoflow` | CADD download | REVEL rules already ported in `ref.oxoflow` |
 | `modules/benchmarking.oxoflow` | CHM1 benchmark (8 rules) | executable download/eval-kit/chromosome-map leaves are targets; the chm sample group vertical slice (chm reads through calling/filtering) is not ported, so `gather_benchmark_calls`/`rename_chromosomes`/`chm_eval` remain orphan-input rules and are not targets |
 | `modules/mapping_bwa.oxoflow` | bwa index + align | `envs/bwa.yaml`; `.fasta`-suffixed index outputs/inputs; feeds the bwa sort/dedup twins in `mapping.oxoflow` |
@@ -279,7 +279,7 @@ The G4 audit fixes in this branch change default-path outputs (annotation
 filter, SWISSPROT table column, upstream default report sort) and shell
 guards, so the historical live evidence below is scoped to that prior commit;
 a fresh live bench run is required before claiming live-verified status for
-this branch (the updated plan validates at 209 rules / 459 dependencies). Under the bench profile the default path completed
+this branch (the updated plan validates at 214 rules / 472 dependencies). Under the bench profile the default path completed
 **80/80 scheduled rules with exit 0** (the 88 default-path rules minus the
 reference-download and pangenome-autoindex rules gated off by the profile), and
 the surface-bound evidence pair is published on the catalog's `evidence` branch
@@ -342,6 +342,34 @@ covered by executed tests, static contract checks and mutation self-checks in
   calling metadata; `process_call_tables` receives the upstream default sort
   `["binned max vaf", "impact", "revel"]`; datavzrd rules declare their
   `variables.json` inputs; CADD URLs honour `cadd_variant_type`.
+- **Population DB report annotation (gated branch)**: `population_db_activate=true`
+  restores the upstream population-frequency evidence: the cleaned population
+  DB and its index are declared inputs of `report::process_call_tables_population`
+  (which waits for `population::clean_population_db` /
+  `population::bcf_index_cleaned_db`), `scripts/process-call-tables.py`
+  restores the upstream `PopulationDb.annotate_row` logic behind
+  `--population-db`, and the postprocessed parquet carries the `population`
+  column (`sample:AF` pairs, comma-joined; NaN when no population record
+  matches) consumed by the template's `population` column/popover.
+  `test/test_population_annotation.py` executes the script on a minimal
+  indexed population fixture and asserts the per-sample values (plus the
+  no-flag, unmatched-position, zero-AF and rerun/failure negatives); the
+  class materializes the upstream cached 1 kb fetch iterator because caching
+  the one-shot pysam iterator loses annotations for later calls in the same
+  window (found by the executed branch test). `test/run.sh` asserts the
+  population branch plan wires the cleaned DB/index and `--population-db`.
+- **Clean-tree reproducibility / conditional inputs**: no rule uses
+  `optional = "any"` anymore. On a clean tree (engine 0.38.0), optional rules
+  were reported `skip: optional inputs missing` in the dry-run plan even though
+  their inputs were planned outputs, and only stale host outputs hid it. The
+  upstream conditional `target_regions` inputs of `filter_group_regions_{expanded,covered}`
+  and `scatter_candidates_{freebayes,delly}` (and the atomize scatter twin)
+  are now exclusive `when`-gated twins on the same outputs: default twins take
+  only guaranteed inputs/resources, `*_targets` twins declare the target BED or
+  offtarget-filtered BCF (and therefore depend on their producers). The default
+  plan is 88/88 `run`, `optional_skipped=[]`, `missing_inputs=[]`, `runnable=true`;
+  the gated target/burden/atomize/population plans were checked to contain no
+  skipped optional rules either.
 - **Environment closure**: the audited env specs (`datavzrd`, `ensembl`,
   `filter_reads`, `chm_eval_sample`, `siglasso`) pin the complete exact
   linux-64 closure (`channel::name=version=build`); unused `jannovar` and
@@ -382,14 +410,15 @@ fail-closed shell/overwrite guards). Known, deliberate deviations:
 | `annotate_dgidb` | `annotation::annotate_dgidb`, gated on `dgidb_activate` + `annotation_selection` | upstream `get_final_selected_annotation` switches the annotated callset consumed by filtering and the final-calls chain; the port exposes the same selection as `config.annotation_selection` |
 | `filter_offtarget_variants` (wrapper v2.3.2/bio/bcftools/filter, `params.extra=""`) | pass-through `bcftools filter -o/-O b` on the fixed calls; the `regions`/index inputs are declared (as upstream) so `get_target_regions` and the candidate indexes exist pre-scatter | the pinned wrapper consumes only `input[0]` (verified against its source); the actual target-region restriction is the `filter_group_regions` bedtools intersect below |
 | `target_regions` list config | single BED path or a list of BED paths (`config.target_regions`, `len(...) > 0` gate) | upstream merges one or more files; the port merges all configured files with the same `sort -k1,1 -k2,2n | mergeBed` pipeline |
-| `filter_group_regions` `get_filter_targets` (bedtools intersect) | same command inline in the two `filter_group_regions_*` rules | byte-identical output; intersect branch only when `target_regions` is set |
+| `filter_group_regions` `get_filter_targets` (bedtools intersect) | exclusive `when`-gated twins per `regions_type`: `filter_group_regions_{expanded,covered}` (no target input, default) and `filter_group_regions_{expanded,covered}_targets` (target BED input, intersect) | byte-identical output; the upstream conditional input is modeled as twins so the default rule has no missing gated input and is never skipped as optional |
 | upstream `pangenome_autoindex` has no memory flag (vg sizes for 1/2 of visible host RAM) | `config.pangenome_autoindex_mem` (default `""`): the shell splices `-M <value>` into `vg autoindex` only when set; empty leaves the executed command byte-identical with no `-M` flag | vg 1.73.0 has no cgroup `memory.max` awareness, so on a 1TB host it planned ~500G inside an 84G Slurm cgroup and was OOM-killed building the longread index; the optional knob lets bench deployments set `-M` without changing the default path |
 | upstream always runs `pangenome_autoindex` on the pangenome graph | `config.skip_pangenome_autoindex` (default `false`): `when = "!config.skip_pangenome_autoindex"` gates the rule off; the five declared index outputs become `resources/` inputs of `mapping::map_reads_vg` and must be pre-staged there | vg 1.73.0 OOM-kills in the longread-minimizer phase inside the bench per-job 84G cgroup (plain and with `-M 60G`), so the index outputs are built once in a dedicated big-memory job and staged; default `false` leaves the plan identical to today |
 | per-group `calling` column of `config/samples.tsv` | `[sample_groups.metadata] calling` on each group | fusions continuation rules gate on `wildcard.calling == "fusions" || "variants,fusions"` — the `calling.oxoflow` continuation, the `filtering.oxoflow` fusions FDR-control chain, and the fusions exports (`table::vembrane_table_fusions`, `report::process_fusion_call_tables`, `report::datavzrd_fusion_calls`); per upstream `get_control_fdr_input`, the fusions chain bypasses the annotation filter and consumes the raw fusions callset |
 | `vembrane_table` (calling_type=fusions instance of the single wildcard rule) | `table::vembrane_table_fusions`, same `when` gate as the filtering fusions chain | the fusions instance of `get_vembrane_config` drops the ANN fields (fusions records carry no ANN annotation) and `INFO['EVENT']` (consumed by the partner pairing) — 23 columns, header/expr precomputed like the variants instance |
 | `process_fusion_call_tables` arriba input (`expand` over the group's rna/fusions samples) | frozen to the default sample `results/arriba/SRR702070.fusions.annotated.tsv` (producer `fusion::annotate_exons`) | single fixture sample; with more than one fusions sample the port would need one rule per sample |
 | `get_candidate_calls` for caller=arriba (UNFILTERED group concat) + `get_varlociraptor_params` (propagate-info-fields extra) | `calling::varlociraptor_preprocess_arriba`/`varlociraptor_call_arriba` consuming `results/candidate-calls/arriba/{group}/{group}.bcf` | command text identical; the arriba path has no scatter fan-out (no scatteritem) |
-| `scatter_candidates`/`filter_group_regions` conditional inputs (Python `if config.get("target_regions", None)`) | `optional = "any"` input pairs + `if [ -n "{config.target_regions}" ]` shell switch | engine equivalent of the upstream input selection |
+| `scatter_candidates`/`filter_group_regions` conditional inputs (Python `if config.get("target_regions", None)`) | exclusive `when`-gated twins on the same outputs: default (`target_regions` empty, fixed/covered/expanded inputs only), `scatter_candidates_freebayes_atomized` (atomize, no targets), and `*_targets` twins (targets set, target BED or offtarget-filtered BCF input) | engine has no conditional input list; `optional = "any"` was removed because engine 0.38 marks optional rules `skip: optional inputs missing` on a clean tree even when the inputs are planned outputs, while stale host outputs masked it; twins declare real dependencies and are scheduled on clean clones |
+| `process_call_tables` conditional `population_db` input (`get_cleaned_population_db()`) | exclusive `when`-gated twins: `report::process_call_tables` (`!population_db_activate`, calls parquet only) and `report::process_call_tables_population` (`population_db_activate`, cleaned DB + index inputs, `--population-db` flag) | upstream returns `[]` while `population/db` is inactive and `results/population_db.cleaned.bcf(+.csi)` when active; the twin keeps the default input set unchanged and makes the active branch wait for `clean_population_db` + `bcf_index_cleaned_db` |
 | upstream `get_target_regions` chr-strip (`awk '{sub("^chr","",$0); print}'`) | verbatim | target BEDs must be chr-less (Ensembl GRCh38 primary assembly); chr-prefixed files fail closed, exactly as upstream |
 | `calling/atomize` + `params/freebayes/use_best_n_alleles` switches (Python params) | `config.calling_atomize` + `config.freebayes_use_best_n_alleles` (empty = unset) with exclusive `when`-gated twin rules | upstream picks the atomized candidate input and the preprocess extra `--atomic-candidate-variants` in Python (`get_fixed_candidate_calls`, `get_varlociraptor_params`); the port models the two exclusive branches as twin rules on the same outputs (atomize chain `candidate_calling::freebayes_atomize` → `freebayes_atomize_sort` (temporary file) → `scatter_candidates_freebayes_atomized` + `calling::varlociraptor_preprocess_freebayes_atomized`), default off — with the flag empty/off the plan is rule-identical to v6.10.0 (the `freebayes` rule just splices an empty string where the upstream format string splices `get_freebayes_use_best_n_alleles()`) |
 | vembrane `{fmt,tsv|parquet}` wildcard + `vembrane table --output-fmt {fmt} ... --output {output}` (v6.11.0) | frozen to the `parquet` instance (`--output-fmt parquet`); the tsv/csv instance (`tables/activate`) stays unported like that switch | the parquet table is the only one consumed on the default path (datavzrd chain); both the variant and the fusions table rules, `process_call_tables`, `prepare_oncoprint` (gene/variant oncoprints + `color-domains.json`), the fusion join and the datavzrd variables files follow the parquet end-to-end; the v6.11.0 MAX_AF rename (`gnomad genome af`→`max population frequency`, `ANN['MAX_AF']`) and the default SWISSPROT column (`ANN['SWISSPROT']`, used by the AlphaMissense linkout) are included in the 35-column header/expression |
@@ -449,7 +478,11 @@ status, sorting logic (when pandas is available), download helper success and
 failure paths, and fail-closed shell behavior (MAF converter failure,
 empty coding regions, failed delly download, Arriba version probing, and all
 five bwa read-group rules through the TOML-unparsed shells with a bwa stub
-that rejects literal tabs). `test/check_rendered_shells.py` reads the
+that rejects literal tabs). `test/test_population_annotation.py` executes
+`scripts/process-call-tables.py` end-to-end on a minimal indexed population
+fixture (pysam + an in-process parquet I/O stub because pyarrow is not
+installed locally) and asserts the `population` column values, the no-flag
+default, unmatched positions, and rerun overwrite. `test/check_rendered_shells.py` reads the
 engine-rendered `oxo-flow debug` output to assert escaped read-group tabs and
 executes the rendered single/paired primer mapping shells against the tracked
 tiny fixtures `test/fixtures/primers_fa1.fa` and `primers_fa2.fa`. When vembrane is on PATH,

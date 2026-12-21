@@ -12,7 +12,9 @@
 #
 # get_target_regions is off by default (target_regions empty in config) — as
 # upstream. With target_regions set it merges/chr-strips the configured BED,
-# and filter_group_regions_{expanded,covered} intersect it (get_filter_targets).
+# and filter_group_regions_{expanded,covered}_targets intersect it
+# (get_filter_targets); the no-target twins keep the default path free of the
+# gated-off target input (upstream conditional input).
 
 [workflow]
 name = "regions"
@@ -97,24 +99,43 @@ conda = "envs/awk_bedtools.yaml"
 
 # ---- upstream rule: filter_group_regions (expanded) ------------------------
 # n_chromosomes = 25 (first 25 FASTA entries, i.e. chr1-22 + X + Y + MT).
+# Upstream input predefined=("resources/target_regions/target_regions.bed"
+# if "target_regions" in config else []) is modeled as exclusive when-gated
+# twins on the same output: the no-target rule (target_regions empty) and the
+# *_targets rule (target_regions set, depends on get_target_regions via the
+# target BED input). No optional="any": every input is a planned output or a
+# resource, so a clean-tree plan executes the active twin.
 [[rules]]
 name = "filter_group_regions_expanded"
 description = "Restrict expanded regions to the 25 reference chromosomes"
+when = "len(config.target_regions) == 0"
+input = [
+    "results/regions/SRR702070_group.expanded_regions.bed",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
+]
+output = ["results/regions/SRR702070_group.expanded_regions.filtered.bed"]
+shell = """(set -euo pipefail
+cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}) 2> {log}"""
+
+log = "logs/regions/SRR702070_group.expanded_regions.filtered.log"
+
+[rules.environment]
+conda = "envs/awk_bedtools.yaml"
+
+[[rules]]
+name = "filter_group_regions_expanded_targets"
+description = "Restrict expanded regions to the 25 reference chromosomes and intersect with configured target regions"
+when = "len(config.target_regions) > 0"
 input = [
     "results/regions/SRR702070_group.expanded_regions.bed",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
     "resources/target_regions/target_regions.bed",
 ]
 output = ["results/regions/SRR702070_group.expanded_regions.filtered.bed"]
-optional = "any"
 shell = """(set -euo pipefail
-if [ -n "{config.target_regions}" ]; then
-  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed | sort -k1,1 -k2,2n > {output}
-else
-  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}
-fi) 2> {log}"""
+cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b {input[2]} | sort -k1,1 -k2,2n > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group.expanded_regions.filtered.log"
+log = "logs/regions/SRR702070_group.expanded_regions.filtered.targets.log"
 
 [rules.environment]
 conda = "envs/awk_bedtools.yaml"
@@ -123,21 +144,34 @@ conda = "envs/awk_bedtools.yaml"
 [[rules]]
 name = "filter_group_regions_covered"
 description = "Restrict covered regions to the 25 reference chromosomes"
+when = "len(config.target_regions) == 0"
+input = [
+    "results/regions/SRR702070_group.covered_regions.bed",
+    "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
+]
+output = ["results/regions/SRR702070_group.covered_regions.filtered.bed"]
+shell = """(set -euo pipefail
+cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}) 2> {log}"""
+
+log = "logs/regions/SRR702070_group.covered_regions.filtered.log"
+
+[rules.environment]
+conda = "envs/awk_bedtools.yaml"
+
+[[rules]]
+name = "filter_group_regions_covered_targets"
+description = "Restrict covered regions to the 25 reference chromosomes and intersect with configured target regions"
+when = "len(config.target_regions) > 0"
 input = [
     "results/regions/SRR702070_group.covered_regions.bed",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
     "resources/target_regions/target_regions.bed",
 ]
 output = ["results/regions/SRR702070_group.covered_regions.filtered.bed"]
-optional = "any"
 shell = """(set -euo pipefail
-if [ -n "{config.target_regions}" ]; then
-  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b resources/target_regions/target_regions.bed | sort -k1,1 -k2,2n > {output}
-else
-  cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}
-fi) 2> {log}"""
+cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b {input[2]} | sort -k1,1 -k2,2n > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group.covered_regions.filtered.log"
+log = "logs/regions/SRR702070_group.covered_regions.filtered.targets.log"
 
 [rules.environment]
 conda = "envs/awk_bedtools.yaml"
