@@ -6,15 +6,16 @@ scenario and report entry:
   * default config renders the shipped default sample/group paths;
   * a full override (new sample_id/group_name/alias/platform/purity plus all
     gated branches) moves every command away from the default literals;
-  * render_scenario.py renders the default scenario byte-identically, honours
-    sample_alias/sample_purity, validates and copies a custom scenario_file,
-    and rejects invalid purity, unsafe identifiers, wrong sample keys or
-    missing default events;
-  * report_variables.py substitutes the datavzrd metadata tokens, reproduces
-    the prior baseline variables documents (including the fusions report when
-    rendered under its gating calling value), and fails closed on missing
-    metadata, invalid metadata, unknown __...__ placeholders and out-of-range
-    purity;
+  * render_scenario.py renders the default scenario byte-identically, quotes
+    YAML-ambiguous alias keys, honours sample_alias/sample_purity, validates
+    and copies custom scenario YAML (PyYAML: anchors/merges/multi-line flow/
+    BOM accepted; malformed YAML and non-string keys rejected), and rejects
+    invalid purity/identifiers, wrong sample keys or missing default events;
+  * report_variables.py substitutes the datavzrd metadata tokens (without
+    rescanning substituted values containing paired __), reproduces the prior
+    baseline variables documents (including the fusions report under its
+    gating calling value), and fails closed on missing/invalid metadata,
+    template __...__ placeholders and out-of-range purity;
   * population_db_alias follows sample_alias by default so a custom alias
     selects the same sample from the final-calls VCF;
   * metadata::validate_metadata envvars cover all metadata keys and every
@@ -28,6 +29,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -89,7 +91,7 @@ def check_default_output(out):
         "--purity \"1.0\"",
         "ID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA",
         "--obs \"tumor=results/observations/freebayes/SRR702070_group/SRR702070.0.bcf\"",
-        "--filename SRR702070_group",
+        "--filename \"SRR702070_group\"",
         "--sample-id \"SRR702070\"",
         "--group-name \"SRR702070_group\"",
         "--sample-alias \"tumor\"",
@@ -161,7 +163,7 @@ def check_override_output():
         "FORMAT['AF']['sampleA']",
         "--vcf-tumor-id \"sampleA\"",
         "--tumor-id \"NA12878_group_sampleA\"",
-        "--filename NA12878_group",
+        "--filename \"NA12878_group\"",
         "results/coverage/NA12878_group.csv",
         "results/qc/multiqc/NA12878_group.html",
         "results/trimmed/NA12878.trimmed.bam",
@@ -174,7 +176,7 @@ def check_override_output():
         "results/datavzrd-report/all.some_id.variants.fdr-controlled/index.html",
         "results/datavzrd-report/NA12878_group.coverage/index.html",
         "--output results/datavzrd-report/all.some_id.fusions.fdr-controlled",
-        '--samples "$(python scripts/validate_metadata.py --sample-sheet-json)"',
+        "--samples-from-env",
         "--sample-id \"NA12878\" --group-name \"NA12878_group\" --sample-alias \"sampleA\" "
         "--sample-platform \"DNBSEQ\" --sample-purity \"0.8\" --umi-read \"fq1\" "
         "--datatype \"dna\" --calling \"fusions\"",
@@ -241,6 +243,8 @@ events:
 
 
 def check_render_scenario():
+    import yaml
+
     rs = load_script("render_scenario", "render_scenario.py")
     default_text = rs.render(
         DEFAULTS["group_name"], DEFAULTS["sample_alias"], DEFAULTS["sample_purity"]
@@ -258,6 +262,17 @@ def check_render_scenario():
     ):
         assert needle in override, f"override scenario missing {needle!r}"
     rs.validate_scenario_text(override, "sampleA")
+
+    # N3: numeric/boolean/null/keyword aliases must be emitted as quoted YAML
+    # string keys so serde_yaml's BTreeMap<String, Sample> sees the configured
+    # alias, and must round-trip through PyYAML as strings.
+    for ambiguous in ("123", "0x10", "true", "false", "null", "on", "yes"):
+        text = rs.render("G", ambiguous, 0.5)
+        rs.validate_scenario_text(text, ambiguous)
+        parsed = yaml.safe_load(text)
+        assert set(parsed["samples"]) == {ambiguous, "normal"}, (ambiguous, parsed["samples"])
+        assert all(isinstance(key, str) for key in parsed["samples"]), parsed["samples"]
+
     for bad_purity in (1.5, 2.0, -0.1, "nan", "inf"):
         try:
             rs.render("G", "tumor", bad_purity)
@@ -265,7 +280,7 @@ def check_render_scenario():
             pass
         else:
             raise AssertionError(f"invalid purity {bad_purity!r} was not rejected")
-    for bad_alias in ("a'b", 'a"b', "a b", "", "a:b", "normal"):
+    for bad_alias in ("a'b", 'a"b', "a b", "", "a:b", "normal", "-x", "--", "-g"):
         try:
             rs.render("G", bad_alias, 0.5)
         except SystemExit:
@@ -273,19 +288,121 @@ def check_render_scenario():
         else:
             raise AssertionError(f"invalid alias {bad_alias!r} was not rejected")
 
+    events = (
+        "events:\n"
+        '  somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"\n'
+        '  somatic_tumor_medium: "sampleA:[0.1,0.3[ & normal:0.0"\n'
+        '  somatic_tumor_high: "sampleA:[0.3,1.0] & normal:0.0"\n'
+        '  somatic_normal: "normal:]0.0,0.5["\n'
+        '  germline_hom: "normal:1.0"\n'
+        '  germline_het: "normal:0.5"\n'
+    )
+    valid_yaml_styles = {
+        "block": CUSTOM_SCENARIO,
+        "bom": "﻿" + CUSTOM_SCENARIO,
+        "flow": (
+            "---\n"
+            "samples: {sampleA: {}, normal: {}}\n"
+            "events: {somatic_tumor_low: 'a', somatic_tumor_medium: 'b', "
+            "somatic_tumor_high: 'c', somatic_normal: 'd', germline_hom: 'e', "
+            "germline_het: 'f'}\n"
+        ),
+        "anchor": (
+            "base: &samples\n"
+            "  sampleA: {}\n"
+            "  normal: {}\n"
+            "samples: *samples\n" + events
+        ),
+        "inline_anchor": (
+            "samples: &samples\n"
+            "  sampleA: {}\n"
+            "  normal: {}\n" + events
+        ),
+        "merge": (
+            "base: &samples\n"
+            "  sampleA: {}\n"
+            "  normal: {}\n"
+            "samples:\n"
+            "  <<: *samples\n" + events
+        ),
+        "multiline_flow": (
+            "samples: {\n"
+            "  sampleA: {},\n"
+            "  normal: {}\n"
+            "}\n"
+            "events: {\n"
+            "  somatic_tumor_low: 'a',\n"
+            "  somatic_tumor_medium: 'b',\n"
+            "  somatic_tumor_high: 'c',\n"
+            "  somatic_normal: 'd',\n"
+            "  germline_hom: 'e',\n"
+            "  germline_het: 'f'\n"
+            "}\n"
+        ),
+    }
+    malformed_yaml = {
+        "unclosed_samples": "samples: {sampleA: {}, normal: {}\n" + events,
+        "unclosed_events": (
+            "samples: {sampleA: {}, normal: {}}\n"
+            "events: {somatic_tumor_low: a, somatic_tumor_medium: b, "
+            "somatic_tumor_high: c, somatic_normal: d, germline_hom: e, "
+            "germline_het: f\n"
+        ),
+        "trailing_garbage": "samples: {sampleA: {}, normal: {}} GARBAGE\n" + events,
+        "unbalanced_quote": "samples:\n  'sampleA: {}\n  normal: {}\n" + events,
+    }
+
     with tempfile.TemporaryDirectory(prefix="render-scenario-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
         custom = tmp / "custom.yaml"
         custom.write_text(CUSTOM_SCENARIO)
         out = tmp / "out.yaml"
+        for name, doc in valid_yaml_styles.items():
+            src = tmp / f"valid-{name}.yaml"
+            src.write_text(doc)
+            dst = tmp / f"valid-{name}.out.yaml"
+            rs.main(
+                [
+                    "--group", "G", "--alias", "sampleA", "--purity", "0.5",
+                    "--scenario-file", str(src), "--output", str(dst),
+                ]
+            )
+            assert dst.read_text() == doc, f"{name}: custom scenario was not copied verbatim"
+
+        # N3: quoted numeric sample key is valid; unquoted numeric key is a
+        # non-string YAML key and must be rejected (matching serde_yaml's
+        # BTreeMap<String, Sample> contract).
+        quoted_numeric = (
+            'samples:\n  "123": {}\n  normal: {}\n'
+            "events:\n"
+            '  somatic_tumor_low: "a"\n  somatic_tumor_medium: "b"\n'
+            '  somatic_tumor_high: "c"\n  somatic_normal: "d"\n'
+            '  germline_hom: "e"\n  germline_het: "f"\n'
+        )
+        quoted_src = tmp / "quoted-numeric.yaml"
+        quoted_src.write_text(quoted_numeric)
         rs.main(
             [
-                "--group", "G", "--alias", "sampleA", "--purity", "0.5",
-                "--scenario-file", str(custom), "--output", str(out),
+                "--group", "G", "--alias", "123", "--purity", "0.5",
+                "--scenario-file", str(quoted_src),
+                "--output", str(tmp / "quoted-numeric.out.yaml"),
             ]
         )
-        assert out.read_text() == custom.read_text(), "custom scenario_file was not copied verbatim"
-        assert CUSTOM_SCENARIO in out.read_text()
+        unquoted_numeric = quoted_numeric.replace('"123": {}', "123: {}")
+        unquoted_src = tmp / "unquoted-numeric.yaml"
+        unquoted_src.write_text(unquoted_numeric)
+        try:
+            rs.main(
+                [
+                    "--group", "G", "--alias", "123", "--purity", "0.5",
+                    "--scenario-file", str(unquoted_src),
+                    "--output", str(tmp / "unquoted-numeric.out.yaml"),
+                ]
+            )
+        except SystemExit as exc:
+            assert "must be strings" in str(exc), str(exc)
+        else:
+            raise AssertionError("unquoted numeric sample key was accepted")
 
         # Purity is validated even when a custom scenario is supplied.
         try:
@@ -306,20 +423,6 @@ def check_render_scenario():
         missing_event.write_text(CUSTOM_SCENARIO.replace(
             '  germline_het: "normal:0.5"\n', "", 1
         ))
-        flow_valid = tmp / "flow.yaml"
-        flow_valid.write_text(
-            "---\n"
-            "samples: {sampleA: {}, normal: {}}\n"
-            "events: {somatic_tumor_low: 'a', somatic_tumor_medium: 'b', "
-            "somatic_tumor_high: 'c', somatic_normal: 'd', germline_hom: 'e', "
-            "germline_het: 'f'}\n"
-        )
-        rs.main(
-            [
-                "--group", "G", "--alias", "sampleA", "--purity", "0.5",
-                "--scenario-file", str(flow_valid), "--output", str(tmp / "flow-out.yaml"),
-            ]
-        )
         for bad_doc, expected in (
             (wrong_key, "sample keys"),
             (missing_event, "germline_het"),
@@ -335,6 +438,21 @@ def check_render_scenario():
                 assert expected in str(exc), (expected, str(exc))
             else:
                 raise AssertionError(f"invalid custom scenario was not rejected ({expected})")
+        for name, doc in malformed_yaml.items():
+            bad_doc = tmp / f"malformed-{name}.yaml"
+            bad_doc.write_text(doc)
+            try:
+                rs.main(
+                    [
+                        "--group", "G", "--alias", "sampleA", "--purity", "0.5",
+                        "--scenario-file", str(bad_doc),
+                        "--output", str(tmp / f"malformed-{name}.out.yaml"),
+                    ]
+                )
+            except SystemExit as exc:
+                assert "could not be parsed" in str(exc), (name, str(exc))
+            else:
+                raise AssertionError(f"malformed YAML ({name}) was accepted")
         bad = tmp / "missing.yaml"
         try:
             rs.main(
@@ -347,7 +465,7 @@ def check_render_scenario():
             pass
         else:
             raise AssertionError("missing scenario_file was not rejected")
-    print("  render_scenario: default byte-identical, alias/purity override, custom validation, copy")
+    print("  render_scenario: byte-identical default; typed-key quoting; YAML styles/malformed validation; copy")
 
 
 def check_render_scenario_rule_shell():
@@ -550,6 +668,28 @@ def check_report_variables():
     assert rv.unresolved_placeholders({"a": "__SAMPLE_ID__", "b": ["x__BOGUS__y"]}) == [
         "__BOGUS__", "__SAMPLE_ID__"
     ]
+    # N1: valid metadata containing paired double underscores must not be
+    # mistaken for unresolved placeholders when composite templates are filled.
+    underscore_meta = dict(
+        DEFAULTS,
+        sample_id="S__1__2",
+        group_name="G__1__2",
+        sample_alias="A__BOGUS__2",
+        sample_platform="ILLUMINA",
+    )
+    for label, doc in (
+        ("variant", variant_doc),
+        ("coverage", coverage_doc),
+        ("fusion", fusion_doc),
+    ):
+        rendered = rv.render_variables_document(doc, underscore_meta)
+        text = json.dumps(rendered)
+        assert "G__1__2" in text, (label, text)
+        if label == "coverage":
+            assert "S__1__2" in text, (label, text)
+        else:
+            assert "A__BOGUS__2" in text, (label, text)
+        assert rv.prepare_variables_document(doc, underscore_meta) == rendered
     # Direct datavzrd invocation with the shipped templates and no metadata
     # flags must fail closed instead of emitting __SAMPLE_ID__ strings.
     for doc in (variant_doc, coverage_doc, fusion_doc):
@@ -610,6 +750,14 @@ def check_metadata_validation():
     assert vm.validate_metadata(dict(base, population_db_alias="tumor"))["population_db_alias"] == "tumor"
     for umi in ("", "fq1", "fq2", "both"):
         assert vm.validate_metadata(dict(base, umi_read=umi))["umi_read"] == umi
+    for platform in ("ILLUMINA", "CAPILLARY", "LS454", "SOLID", "HELICOS",
+                     "IONTORRENT", "ONT", "PACBIO", "DNBSEQ", "MGI"):
+        assert vm.validate_metadata(dict(base, sample_platform=platform))["sample_platform"] == platform
+    # Composite identifiers and numeric aliases stay valid (N1/N3); values
+    # starting with '-' are rejected so they never reach argparse/CLI tools (N2).
+    assert vm.validate_metadata(dict(base, group_name="G__1__2"))["group_name"] == "G__1__2"
+    assert vm.validate_metadata(dict(base, sample_alias="123"))["sample_alias"] == "123"
+    assert vm.validate_metadata(dict(base, sample_alias="_x"))["sample_alias"] == "_x"
 
     bad_cases = [
         ({"sample_id": "a b"}, "sample_id"),
@@ -618,8 +766,14 @@ def check_metadata_validation():
         ({"sample_id": ""}, "sample_id"),
         ({"sample_id": "a:b"}, "sample_id"),
         ({"group_name": "g/1"}, "group_name"),
+        ({"sample_id": "-x"}, "sample_id"),
+        ({"sample_id": "--"}, "sample_id"),
+        ({"group_name": "-g"}, "group_name"),
         ({"sample_alias": "a'b"}, "sample_alias"),
+        ({"sample_alias": "--"}, "sample_alias"),
         ({"sample_platform": "a b"}, "sample_platform"),
+        ({"sample_platform": "-p"}, "sample_platform"),
+        ({"sample_platform": "UNKNOWN"}, "sample_platform"),
         ({"sample_alias": "normal"}, "sample_alias"),
         ({"sample_purity": 2.0}, "sample_purity"),
         ({"sample_purity": -0.1}, "sample_purity"),
@@ -710,37 +864,67 @@ def check_guard_wiring():
             f"{path.name}:{name} does not depend on metadata::validate_metadata"
         )
     scenario_rule = rules["render_scenario"][1]
-    assert "scripts/render_scenario.py" in scenario_rule["input"]
-    assert "{config.scenario_file}" in scenario_rule["input"]
+    assert scenario_rule["input"] == ["scripts/render_scenario.py"]
+    assert scenario_rule.get("expand_inputs") == [
+        {"pattern": "{scenario_file}", "variables": {"scenario_file": "config.scenario_file"}}
+    ]
     assert "render_scenario_custom" not in rules
+    # N5: no rule declares an empty input path (engine keeps it in plan inputs
+    # and lint warns W020); render_scenario uses input + expand_inputs instead.
+    for name, (path, rule) in rules.items():
+        for item in rule.get("input", []):
+            assert item != "", f"{path.name}:{name} declares an empty input path"
     pop_shell = rules["population_filter_variants"][1]["shell"]
     assert 'pop_db_alias="{config.population_db_alias}"' in pop_shell
     assert '[ -n "$pop_db_alias" ] || pop_db_alias="{config.sample_alias}"' in pop_shell
     assert 'bcftools view --samples "$pop_db_alias"' in pop_shell
     assert "--samples {config.population_db_alias}" not in pop_shell
-    for qc_rule in ("somalier_groups", "plot_putative_sample_swaps"):
+    for qc_rule, script in (
+        ("somalier_groups", "scripts/somalier_groups.py"),
+        ("plot_putative_sample_swaps", "scripts/plot_putative_sample_swaps.py"),
+    ):
         rule = rules[qc_rule][1]
-        assert "validate_metadata.py --sample-sheet-json" in rule["shell"]
+        assert "--samples-from-env" in rule["shell"]
         assert "--samples '{" not in rule["shell"]
         assert "OXO_SAMPLE_ID" in rule["envvars"]
+        assert script in rule["input"]
+        assert "scripts/validate_metadata.py" in rule["input"]
+    # N7: report rules declare the datavzrd/report-variables/validator scripts.
+    for report_rule in ("datavzrd_variants_calls", "datavzrd_coverage", "datavzrd_fusion_calls"):
+        rule = rules[report_rule][1]
+        for script in ("scripts/datavzrd.py", "scripts/report_variables.py", "scripts/validate_metadata.py"):
+            assert script in rule["input"], (report_rule, script)
     # UMI port limitation must stay truthful: no fastp UMI extraction wired.
     for fastp_rule in ("fastp_pe", "fastp_se"):
         assert "--umi" not in rules[fastp_rule][1]["shell"]
     assert "--BARCODE_TAG BX" in rules["mark_duplicates_umi"][1]["shell"]
-    # Metadata CLI tokens are quoted in shells (defense in depth with validation).
+    # N8: direct metadata CLI option values are quoted. Path/JSON contexts
+    # (e.g. FORMAT['AF']['alias'] or --groups JSON) rely on the validated
+    # identifier contract; the engine validator is the safety boundary.
     all_shells = {name: rule["shell"] for name, (_, rule) in rules.items()}
+    direct_unquoted = re.compile(
+        r"--[A-Za-z0-9_-]+\s+\{config\.(?:sample_id|group_name|sample_alias|"
+        r"sample_platform|sample_purity|umi_read|datatype|calling)\}"
+    )
+    for name, sh in all_shells.items():
+        match = direct_unquoted.search(sh)
+        assert match is None, (name, match.group(0))
     for needle in (
         "--obs {config.sample_alias}=",
         "--vcf-tumor-id {config.sample_alias}",
         "--tumor-id {config.group_name}_{config.sample_alias}",
         "--sample-alias {config.sample_alias}",
         "--group {config.group_name}",
+        "--sample {config.sample_alias}",
+        "--filename {config.group_name}",
     ):
         offenders = [name for name, sh in all_shells.items() if needle in sh]
         assert not offenders, (needle, offenders)
     assert '--obs "{config.sample_alias}=' in rules["varlociraptor_call_freebayes"][1]["shell"]
     assert '--vcf-tumor-id "{config.sample_alias}"' in rules["group_vcf_to_maf_variants"][1]["shell"]
     assert '--sample-alias "{config.sample_alias}"' in rules["create_mutational_context_file"][1]["shell"]
+    assert '--sample "{config.sample_alias}"' in rules["estimate_mutational_burden_curve"][1]["shell"]
+    assert '--filename "{config.group_name}"' in rules["multiqc"][1]["shell"]
     main_text = (ROOT / "main.oxoflow").read_text()
     assert 'population_db_alias = ""' in main_text
     assert 'population_db_alias = "tumor"' not in main_text
@@ -748,12 +932,16 @@ def check_guard_wiring():
     readme = (ROOT / "README.md").read_text()
     assert "umi_read=BX" not in readme
     assert "default scenario expects `tumor`" not in readme
-    assert "Host Python 3" in readme
+    assert "Host Python 3" in readme and "PyYAML" in readme
     assert "no fastp UMI extraction" in readme
     assert "population_db_alias` empty follows" in readme
     assert "somatic_tumor_low" in readme and "sample keys must be exactly" in readme
     assert "`oxo-flow dry-run` only previews the plan" in readme
     assert "prior baseline render corresponds to" in readme
+    assert "^[A-Za-z0-9_][A-Za-z0-9_-]*$" in readme
+    assert "`samples.schema.yaml` platform enum" in readme
+    assert "calling::render_scenario_default" not in readme  # single rule contract
+    assert "calling::render_scenario" in readme
     print("  guard wiring: validator dependency on every rule; safe JSON/quoted metadata; docs aligned")
 
 

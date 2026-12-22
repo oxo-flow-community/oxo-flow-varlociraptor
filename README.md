@@ -107,11 +107,14 @@ cd oxo-flow-varlociraptor
   upstream v6.13.1 wrapper environment) while the annotation and cache rules
   target the Ensembl release **111** cache/plugins (upstream `ref.release:
   111`); that binary/cache pairing is upstream-faithful, not a port deviation.
-- **Host Python 3 (standard library only)** — `metadata::validate_metadata`
-  and `calling::render_scenario` run `python3 scripts/validate_metadata.py`
-  and `python3 scripts/render_scenario.py` in the system environment (they
-  have no conda environment of their own), so a `python3` interpreter must be
-  on `PATH` before any tool environment is used. `scripts/datavzrd.py` and the
+- **Host Python 3 + PyYAML** — `metadata::validate_metadata` and
+  `calling::render_scenario` run `python3 scripts/validate_metadata.py`
+  (standard library only) and `python3 scripts/render_scenario.py` in the
+  system environment (they have no conda environment of their own), so a
+  `python3` interpreter must be on `PATH` before any tool environment is used.
+  `calling::render_scenario` requires PyYAML (`python3-yaml` or `pyyaml`) to
+  parse and validate custom scenario YAML with real YAML semantics. The test
+  suite's YAML cases also require PyYAML. `scripts/datavzrd.py` and the
   somalier helpers run Python from their pinned conda environments.
 - **Disk** — the reference downloads under `resources/` are large (pangenome
   graph ~4.2 GB, known-variants VCF ~12 GB, VEP cache ~26 GB, genome ~3 GB and
@@ -187,15 +190,24 @@ fixtures with staged references or run on your own data as below.
 2. Pick a group name, sample alias, platform and purity. `sample_alias` is the
    VCF/report sample name and is substituted into the default scenario
    alongside a matching `normal` sample (the shipped default is `tumor`; any
-   alias matching `^[a-zA-Z0-9_-]+$` works). `sample_purity` is in `[0, 1]`
-   and sets the scenario's contamination fraction to `1.0 - sample_purity`.
-   Metadata values are validated fail-closed before any rule runs: `sample_id`,
-   `group_name`, `sample_alias` and `sample_platform` must match
-   `^[a-zA-Z0-9_-]+$` (upstream `samples.schema.yaml`), `sample_purity` must be
-   in `[0, 1]`, and `datatype`/`calling`/`umi_read` must use the values listed
-   in Configuration. Invalid values (spaces, quotes, unsupported enums) fail in
-   `metadata::validate_metadata` with a clear error instead of reaching a
-   broken shell command.
+   alias matching `^[A-Za-z0-9_][A-Za-z0-9_-]*$` works, including numeric or
+   keyword aliases such as `123` or `true`, which are emitted as quoted YAML
+   string keys). `sample_purity` is in `[0, 1]` and sets the scenario's
+   contamination fraction to `1.0 - sample_purity`. Metadata values are
+   validated fail-closed: `sample_id`, `group_name`, `sample_alias` must match
+   `^[A-Za-z0-9_][A-Za-z0-9_-]*$` (a letter, digit or underscore first, then
+   letters/digits/underscore/hyphen; the port rejects the leading hyphen that
+   upstream `samples.schema.yaml` permits so values can never parse as CLI
+   options), `sample_platform` must be one of the upstream
+   `samples.schema.yaml` platform enum (`CAPILLARY`, `LS454`, `ILLUMINA`,
+   `SOLID`, `HELICOS`, `IONTORRENT`, `ONT`, `PACBIO`) or the documented port
+   extensions `DNBSEQ`/`MGI`, `sample_purity` must be in `[0, 1]`, and
+   `datatype`/`calling`/`umi_read` must use the values listed in
+   Configuration. Invalid values (spaces, quotes, leading hyphens, unsupported
+   enums) fail closed: normally in `metadata::validate_metadata` with a clear
+   error before any other rule spawns; some invalid overrides can fail even
+   earlier in engine preflight (for example changing `sample_id` makes the
+   derived fixture FASTQ inputs missing), which is also fail-closed.
 3. Preview and run with `--arg` overrides:
 
 ```bash
@@ -252,18 +264,25 @@ Useful per-sample branches:
   before mapping; values outside `""`, `fq1`, `fq2`, `both` are rejected by
   `metadata::validate_metadata`.
 - **Custom scenario**: a non-empty `--arg scenario_file=/path/scenario.yaml`
-  is validated and copied verbatim to `results/scenarios/<group_name>.yaml`.
-  Its sample keys must be exactly `sample_alias` and `normal`, and it must
-  define the six upstream default events (`somatic_tumor_low`,
+  is parsed with PyYAML (anchors/aliases, merge keys, multi-line flow
+  mappings, comments and UTF-8 BOM are accepted; malformed YAML is rejected),
+  validated and copied verbatim to `results/scenarios/<group_name>.yaml`.
+  Sample and event keys must be YAML strings: sample keys must be exactly
+  `sample_alias` and `normal` (quote numeric/keyword aliases such as `"123"`
+  or `"true"`), and the six upstream default events (`somatic_tumor_low`,
   `somatic_tumor_medium`, `somatic_tumor_high`, `somatic_normal`,
-  `germline_hom`, `germline_het`) because the variant/fusion table and MAF
-  retain lists are fixed to them; `sample_purity` is still validated in
-  `[0, 1]` even when a custom file is supplied. With the empty default, the
-  scenario is rendered from `sample_alias` and `sample_purity` (the upstream
-  `config/scenario.yaml` template). A reference rendering for the default
-  values is kept at `resources/scenarios/SRR702070_group.yaml`. The renderer
-  script and the configured custom file are declared rule inputs, so editing
-  either invalidates and reruns `calling::render_scenario` without `--rerun`.
+  `germline_hom`, `germline_het`) are required because the variant/fusion
+  table and MAF retain lists are fixed to them; `sample_purity` is still
+  validated in `[0, 1]` even when a custom file is supplied. With the empty
+  default, the scenario is rendered from `sample_alias` and `sample_purity`
+  (the upstream `config/scenario.yaml` template), quoting generated sample
+  keys whenever needed to stay a YAML string. A reference rendering for the
+  default values is kept at `resources/scenarios/SRR702070_group.yaml`. The
+  renderer script and the configured custom file are declared rule inputs
+  (`input` + `expand_inputs`), so editing either invalidates and reruns
+  `calling::render_scenario` without `--rerun`; no empty input path is
+  declared (when `scenario_file` is empty the engine logs an advisory for the
+  inactive `expand_inputs` pattern).
 - **Targeted panel / offline references**: see `target_regions` in
   Configuration and "Offline / pre-staged references" above.
 
@@ -281,23 +300,29 @@ paths are driven by the `[config]` keys below.
 | `sample_id` | `SRR702070` | sample identifier in FASTQ names, every `results/`/`logs/` path, read groups and reports |
 | `group_name` | `SRR702070_group` | sample group name in group-level paths and reports |
 | `sample_alias` | `tumor` | sample alias in the scenario, VCF sample columns, report tables and MAF |
-| `sample_platform` | `ILLUMINA` | sequencing platform written to read-group `PL` fields and sample metadata |
+| `sample_platform` | `ILLUMINA` | sequencing platform written to read-group `PL` fields and sample metadata; upstream enum (`CAPILLARY`, `LS454`, `ILLUMINA`, `SOLID`, `HELICOS`, `IONTORRENT`, `ONT`, `PACBIO`) plus port extensions `DNBSEQ`/`MGI` |
 | `sample_purity` | `1.0` | tumor purity in `[0, 1]`; scenario contamination fraction = `1.0 - purity` |
-| `scenario_file` | `""` | optional hand-authored scenario YAML validated and copied verbatim to `results/scenarios/{group_name}.yaml`; requires sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
+| `scenario_file` | `""` | optional hand-authored scenario YAML parsed with PyYAML, validated and copied verbatim to `results/scenarios/{group_name}.yaml`; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
 | `skip_ref_downloads` | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
 | `skip_pangenome_autoindex` | `false` | `true` skips `ref::pangenome_autoindex`; the five Giraffe index files must be staged at the declared `resources/pangenome.homo_sapiens.GRCh38.*` paths |
 | `delly_excluded_regions` | `""` | local copy of delly's excluded-regions BED; empty downloads the file pinned to commit `c985b9fc…`; a local path copies to `results/regions/human.hg38.delly_excluded.bed` without network |
 | `pangenome_autoindex_mem` | `""` | optional `vg autoindex -M <value>` target (e.g. `"60G"`); empty omits `-M` |
 | `datavzrd_spells_dir` | `""` | optional local spells tree (`<version>/<category>/<spell>/spell.yaml`); empty uses the online datavzrd spell fetch |
 
-`sample_id`, `group_name`, `sample_alias` and `sample_platform` must match
-`^[a-zA-Z0-9_-]+$` (upstream `samples.schema.yaml`), and `sample_alias` cannot
-be `normal` (reserved for the scenario's matching normal); `metadata::validate_metadata`
-runs first and rejects empty/unsafe identifiers, out-of-range or non-finite
-purity, reserved aliases and unsupported enums before any other rule spawns.
-Because this is a runtime rule, `oxo-flow dry-run` only previews the plan;
-validation executes on `oxo-flow run` (including every targeted rule, which
-waits on it).
+`sample_id`, `group_name` and `sample_alias` must match
+`^[A-Za-z0-9_][A-Za-z0-9_-]*$` (must start with a letter, digit or underscore;
+upstream `samples.schema.yaml` also admits a leading hyphen, which the port
+rejects for CLI safety), `sample_platform` must be an upstream platform enum
+value or the documented `DNBSEQ`/`MGI` extension, and `sample_alias` cannot be
+`normal` (reserved for the scenario's matching normal).
+`metadata::validate_metadata` runs first and rejects empty/unsafe identifiers,
+leading-hyphen values, out-of-range or non-finite purity, reserved aliases and
+unsupported enums before any other rule spawns. Because this is a runtime
+rule, `oxo-flow dry-run` only previews the plan; validation executes on
+`oxo-flow run` (including every targeted rule, which waits on it). Some invalid
+overrides fail even earlier in engine preflight when derived inputs are
+missing (e.g. `sample_id` changes the expected FASTQ paths); that is also
+fail-closed but does not reach the metadata validation log.
 
 ### Calling, filtering and deduplication
 

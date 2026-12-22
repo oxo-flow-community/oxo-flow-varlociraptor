@@ -21,7 +21,8 @@
 #   * render_scenario renders the upstream yte template (config/scenario.yaml)
 #     for config.sample_alias and config.sample_purity; a non-empty
 #     config.scenario_file is validated and copied verbatim instead (script
-#     and configured scenario_file are declared rule inputs).
+#     and the optional configured custom file are declared rule inputs via
+#     input + expand_inputs; no empty input path is declared).
 #   * infer_genotypes is false as in the default config, so the call command
 #     writes the raw posterior probabilities ("generic" subcommand).
 #   * scatteritem wildcard frozen to 0 (scatter.calling(16) collapsed).
@@ -50,16 +51,21 @@ name = "calling"
 # Renders the scenario for config.sample_alias / config.sample_purity, or
 # validates and copies a configured custom scenario_file verbatim. Both
 # generated and custom scenarios are validated by scripts/render_scenario.py
-# (sample keys, default six events, purity 0..1). The renderer script and the
-# optional configured custom scenario are declared inputs, so editing either
-# invalidates/reruns the rule without --rerun (the engine drops an empty input
-# path when scenario_file is unset); config values are in the command, so
-# alias/purity/group changes invalidate as well.
+# (sample keys, default six events, purity 0..1; PyYAML). The renderer script
+# is a declared input; the optional custom scenario is added through
+# expand_inputs (zero inputs when scenario_file is empty, so no empty input
+# path is declared and lint W020/W031 stay clean; the engine logs a zero-input
+# advisory for the inactive pattern). Editing the renderer or configured
+# custom file, or changing alias/purity/group in the command, invalidates and
+# reruns the rule without --rerun.
 [[rules]]
 name = "render_scenario"
 depends_on = ["metadata::validate_metadata"]
 description = "Render the Varlociraptor scenario for the configured sample group"
-input = ["scripts/render_scenario.py", "{config.scenario_file}"]
+input = ["scripts/render_scenario.py"]
+expand_inputs = [
+    { pattern = "{scenario_file}", variables = { scenario_file = "config.scenario_file" } },
+]
 output = ["results/scenarios/{config.group_name}.yaml"]
 shell = """(set -euo pipefail
 mkdir -p results/scenarios

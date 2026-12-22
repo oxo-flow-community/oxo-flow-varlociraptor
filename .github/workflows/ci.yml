@@ -11,6 +11,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ensure host Python 3 has PyYAML (render_scenario scenario validation)
+        run: |
+          python3 --version
+          python3 -c 'import yaml' 2>/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y python3-yaml
+          }
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --break-system-packages pyyaml
+          python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
+
       - name: Install oxo-flow (pinned release v0.35.0, the engine used for the v6.13.1 port refresh; floating latest removed for determinism, upstream releases would otherwise break the gate without warning)
         run: |
           curl -fL -o oxo-flow.tar.gz \

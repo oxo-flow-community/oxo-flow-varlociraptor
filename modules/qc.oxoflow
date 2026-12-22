@@ -133,7 +133,7 @@ target = true
 # --force overwrites the declared report on --rerun instead of writing _1.html.
 shell = """(set -euo pipefail
 multiqc --force --exclude snippy --no-data-dir --outdir results/qc/multiqc \
-  --filename {config.group_name} \
+  --filename "{config.group_name}" \
   {input[0]} {input[1]} {input[2]} {input[3]}
 test -s {output}) 2> {log}"""
 
@@ -192,11 +192,11 @@ name = "somalier_groups"
 depends_on = ["metadata::validate_metadata"]
 description = "Write the group -> samples mapping for somalier relate (scripts/somalier_groups.py)"
 when = "config.sample_swaps_activate"
+input = ["scripts/somalier_groups.py", "scripts/validate_metadata.py"]
 output = ["resources/somalier/groups.txt"]
 temporary = true
 shell = """
-python scripts/somalier_groups.py \
-  --samples "$(python scripts/validate_metadata.py --sample-sheet-json)" \
+python scripts/somalier_groups.py --samples-from-env \
   --output {output} --log {log}
 """
 log = "logs/somalier_groups.log"
@@ -252,7 +252,11 @@ name = "plot_putative_sample_swaps"
 depends_on = ["metadata::validate_metadata"]
 description = "Plot the putative sample-swap graph and heatmap (scripts/plot_putative_sample_swaps.py)"
 when = "config.sample_swaps_activate"
-input = ["results/somalier/all.pairs.tsv"]
+input = [
+    "results/somalier/all.pairs.tsv",
+    "scripts/plot_putative_sample_swaps.py",
+    "scripts/validate_metadata.py",
+]
 output = [
     "results/plots/all.putative_swaps.graph.html",
     "results/plots/all.putative_swaps.heatmap.html",
@@ -260,7 +264,7 @@ output = [
 target = true
 shell = """
 python scripts/plot_putative_sample_swaps.py --pairs {input[0]} \
-  --samples "$(python scripts/validate_metadata.py --sample-sheet-json)" \
+  --samples-from-env \
   --graph {output[0]} --heatmap {output[1]} --log {log}
 """
 log = "logs/plot_putative_sample_swaps.log"

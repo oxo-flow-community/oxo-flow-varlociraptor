@@ -11,7 +11,11 @@ resource files.
 
 Validation is fail-closed: metadata must satisfy the same identifier/enum/
 purity contract as `scripts/validate_metadata.py`, and any unknown or
-unresolved `__...__` placeholder left in the document raises ValueError.
+unresolved `__...__` placeholder present in the input template raises
+ValueError. Placeholder detection scans the template before substitution, so
+valid metadata values containing paired double underscores (for example
+``group_name=G__1__2``) are never mistaken for placeholders; known tokens are
+substituted in a single pass so replacement text is never rescanned either.
 
 Standard library only: `scripts/datavzrd.py` imports it, and the offline tests
 can exercise the rendering without pandas/yte installed.
@@ -67,6 +71,28 @@ def unresolved_placeholders(document):
     return sorted(found)
 
 
+def _substitute_template(text, values, unresolved):
+    """Substitute known tokens in `text` in one pass.
+
+    Placeholder-like runs are detected on the original template only; values
+    inserted from metadata are never rescanned, so legitimate double
+    underscores in an identifier do not raise as unresolved placeholders.
+    """
+    parts = []
+    position = 0
+    for match in PLACEHOLDER_RE.finditer(text):
+        token = match.group(0)
+        parts.append(text[position:match.start()])
+        if token in values:
+            parts.append(str(values[token]))
+        else:
+            unresolved.add(token)
+            parts.append(token)
+        position = match.end()
+    parts.append(text[position:])
+    return "".join(parts)
+
+
 def _substitute(node, values, unresolved):
     if isinstance(node, dict):
         return {_substitute(k, values, unresolved): _substitute(v, values, unresolved)
@@ -76,12 +102,7 @@ def _substitute(node, values, unresolved):
     if isinstance(node, str):
         if node in values:
             return values[node]
-        for token, value in values.items():
-            if token in node:
-                node = node.replace(token, str(value))
-        for match in PLACEHOLDER_RE.finditer(node):
-            unresolved.add(match.group(0))
-        return node
+        return _substitute_template(node, values, unresolved)
     return node
 
 

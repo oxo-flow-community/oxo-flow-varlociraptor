@@ -17,6 +17,7 @@ repository, so no repository results/checkpoint are touched:
 Usage: OXO=/path/to/oxo-flow python3 -I test/test_engine_guards.py
 """
 
+import json
 import os
 import pathlib
 import shutil
@@ -79,6 +80,38 @@ def run_target(repo, env, *overrides):
     )
 
 
+def check_lint_and_plan(repo, env):
+    """N5/N7: no empty input path/lint W020; report scripts are plan inputs."""
+    proc = subprocess.run(
+        [OXO, "lint", "main.oxoflow"], cwd=str(repo), env=env,
+        capture_output=True, text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "input file ''" not in (proc.stdout + proc.stderr), (
+        "lint reports an empty input path:\n" + proc.stdout + proc.stderr
+    )
+
+    proc = subprocess.run(
+        [OXO, "dry-run", "main.oxoflow", "--samples", "first:1", "--json"],
+        cwd=str(repo), env=env, capture_output=True, text=True,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    plan = json.loads(proc.stdout)
+    by_name = {rule["name"]: rule for rule in plan["plan"]}
+    scenario = by_name["calling::render_scenario"]
+    assert scenario["inputs_expanded"] == ["scripts/render_scenario.py"], scenario
+    for report_rule in ("report::datavzrd_variants_calls", "report::datavzrd_coverage"):
+        inputs = by_name[report_rule]["inputs_expanded"]
+        for script in (
+            "scripts/datavzrd.py",
+            "scripts/report_variables.py",
+            "scripts/validate_metadata.py",
+        ):
+            assert script in inputs, (report_rule, script, inputs)
+    assert len(plan["plan"]) == 89, len(plan["plan"])
+    print("  lint/plan: no empty scenario input or W020; report script inputs planned")
+
+
 def check_invalidation(repo, env):
     proc = run_target(repo, env)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -107,8 +140,18 @@ def check_invalidation(repo, env):
     text = scenario.read_text()
     assert "  sampleA:\n" in text and "fraction: 0.5\n" in text
 
+    # 1c. N3: numeric alias is emitted as a quoted YAML string key.
+    proc = run_target(repo, env, "sample_alias=123", "sample_purity=0.5")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    text = scenario.read_text()
+    assert '  "123":\n' in text, text
+    import yaml
+    parsed = yaml.safe_load(text)
+    assert set(parsed["samples"]) == {"123", "normal"}, parsed["samples"]
+    assert all(isinstance(key, str) for key in parsed["samples"])
+
     # 2. Custom scenario file edit invalidates without --rerun.
-    custom = repo / "custom-scenario.yaml"
+    custom = repo / "custom scenario.yaml"
     custom.write_text(CUSTOM_SCENARIO)
     args = ["sample_alias=sampleA", "sample_purity=0.5", "scenario_file=" + str(custom)]
     proc = run_target(repo, env, *args)
@@ -131,6 +174,13 @@ def check_invalidation(repo, env):
     log = repo / "logs" / "scenarios" / "SRR702070_group.log"
     assert log.is_file() and "sample keys" in log.read_text(), log.read_text()
     assert not scenario.exists(), "invalid custom scenario left a stale/new scenario output"
+
+    # 4. N4: malformed YAML fails in validation before copying.
+    custom.write_text("samples: {sampleA: {}, normal: {}\n")
+    proc = run_target(repo, env, *args)
+    assert proc.returncode != 0, "malformed custom scenario YAML was accepted"
+    assert "could not be parsed" in log.read_text(), log.read_text()
+    assert not scenario.exists(), "malformed custom scenario left a scenario output"
     print("  invalidation: renderer/config/custom-scenario edits rerun without --rerun; invalid custom rejected")
 
 
@@ -138,6 +188,11 @@ def check_fail_closed(repo, env):
     cases = [
         (["sample_alias=a'b"], "sample_alias"),
         (["sample_id=a b"], "sample_id"),
+        (["sample_alias=-x"], "sample_alias"),
+        (["sample_alias=--"], "sample_alias"),
+        (["group_name=-g"], "group_name"),
+        (["sample_platform=-p"], "sample_platform"),
+        (["sample_platform=UNKNOWN"], "sample_platform"),
         (["umi_read=BX"], "umi_read"),
         (["sample_purity=2.0"], "sample_purity"),
         (["sample_alias=sampleA", "population_db_alias=tumor"], "population_db_alias"),
@@ -167,6 +222,7 @@ def main():
         repo = tmp / "repo"
         copy_repo(repo)
         env = engine_env(tmp / "home")
+        check_lint_and_plan(repo, env)
         check_invalidation(repo, env)
         check_fail_closed(repo, env)
     print("PASS: engine scenario invalidation and metadata fail-closed guards")

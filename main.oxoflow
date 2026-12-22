@@ -36,10 +36,13 @@ reads_dir = "test/fixtures/raw"
 #   sample_purity                tumor purity 0.0-1.0 (scenario contamination
 #                                fraction = 1.0 - purity)
 # datatype, umi_read and calling select the per-sample gated branches below.
-# sample_id, group_name, sample_alias and sample_platform must match
-# ^[a-zA-Z0-9_-]+$ (the upstream samples.schema.yaml contract); unsupported
-# enums/purity fail closed in metadata::validate_metadata before any rule
-# runs. See README "Run on your own data" for the accepted values.
+# sample_id, group_name and sample_alias must match
+# ^[A-Za-z0-9_][A-Za-z0-9_-]*$ (upstream regex plus a non-hyphen first
+# character so values cannot parse as CLI options); sample_platform must be an
+# upstream samples.schema.yaml enum value or the documented DNBSEQ/MGI
+# extension. Unsupported values/purity fail closed in metadata::validate_metadata
+# (or earlier engine preflight when derived inputs are missing). See README
+# "Run on your own data" for accepted values.
 sample_id = "SRR702070"
 group_name = "SRR702070_group"
 sample_alias = "tumor"
@@ -48,11 +51,12 @@ sample_purity = 1.0
 
 # Optional path to a hand-authored Varlociraptor scenario YAML. Empty (default)
 # renders the upstream scenario (config/scenario.yaml) for sample_alias and
-# sample_purity; when set, the file is validated and copied verbatim. Custom
-# scenarios must define sample keys sample_alias and "normal", the six default
-# event names (somatic_tumor_low/medium/high, somatic_normal, germline_hom,
-# germline_het) used by the fixed table/MAF retain lists, and are still
-# subject to the sample_purity 0.0-1.0 check.
+# sample_purity; when set, the file is parsed with PyYAML, validated and
+# copied verbatim. Custom scenarios must define YAML string sample keys
+# sample_alias and "normal", the six default event names
+# (somatic_tumor_low/medium/high, somatic_normal, germline_hom, germline_het)
+# used by the fixed table/MAF retain lists, and are still subject to the
+# sample_purity 0.0-1.0 check.
 scenario_file = ""
 
 # Skip the ref:: download rules (genome, annotation, VEP cache/plugins,

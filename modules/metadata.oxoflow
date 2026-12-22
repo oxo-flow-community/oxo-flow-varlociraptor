@@ -2,10 +2,15 @@
 #
 # The port replaced the upstream samples.tsv sheet with [config] metadata keys,
 # so upstream's samples.schema.yaml checks would otherwise be skipped. This
-# rule validates every metadata value before any other rule can spawn
-# (all rules depend_on metadata::validate_metadata) and fails closed on:
-#   * identifiers (sample_id, group_name, sample_alias, sample_platform) that
-#     do not match ^[a-zA-Z0-9_-]+$ or are empty;
+# rule validates every metadata value before any other rule can spawn once the
+# plan is runnable (all rules depend_on metadata::validate_metadata; some
+# invalid overrides fail even earlier in engine preflight when derived inputs
+# are missing, which is also fail-closed) and fails closed on:
+#   * identifiers (sample_id, group_name, sample_alias) that are empty or do
+#     not match ^[A-Za-z0-9_][A-Za-z0-9_-]*$ (non-hyphen first character so a
+#     value can never parse as a CLI option);
+#   * sample_platform outside the upstream samples.schema.yaml enum plus the
+#     documented DNBSEQ/MGI port extensions;
 #   * sample_purity outside 0.0-1.0 or non-finite;
 #   * umi_read outside "", "fq1", "fq2", "both" (upstream enum; the port
 #     currently uses non-empty as the UMI-flow switch only);

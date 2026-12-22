@@ -2,10 +2,19 @@
 """Validate workflow sample metadata and emit safe metadata documents.
 
 Upstream dna-seq-varlociraptor validates its samples.tsv sheet against
-workflow/schemas/samples.schema.yaml, which constrains sample names, aliases
-and groups to ``^[a-zA-Z_0-9-]+$``. This port receives the same metadata as
-``[config]`` keys instead of a samplesheet, so the checks live here and run
+workflow/schemas/samples.schema.yaml: sample names, aliases and groups match
+``^[a-zA-Z_0-9-]+$``, and platform is an enum (CAPILLARY, LS454, ILLUMINA,
+SOLID, HELICOS, IONTORRENT, ONT, PACBIO). This port receives the same metadata
+as ``[config]`` keys instead of a samplesheet, so the checks live here and run
 as the ``metadata::validate_metadata`` rule before any other rule can spawn.
+
+Port contract notes:
+* Identifiers must start with a letter, digit or underscore
+  (``^[A-Za-z0-9_][A-Za-z0-9_-]*$``). The upstream regex also admits a leading
+  hyphen, but the port rejects it so metadata values can never be parsed as
+  CLI options by argparse-based helpers or tools such as bcftools.
+* sample_platform accepts the upstream enum plus the explicit modern-platform
+  extensions DNBSEQ and MGI (used by the port's own override tests).
 
 The workflow rule passes values through rule-level ``envvars`` (never through
 shell interpolation), so validation also works for values containing spaces
@@ -29,10 +38,17 @@ import pathlib
 import re
 import sys
 
-# Upstream samples.schema.yaml: sample_name, alias and group are restricted
-# to alphanumerics plus '_' and '-'. Keep the same contract for every value
-# that becomes a path component, VCF sample name, JSON string or shell token.
-IDENTIFIER_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+# Upstream sample_name/alias/group regex is ^[a-zA-Z_0-9-]+$; the port
+# additionally requires a non-hyphen first character (see module docstring)
+# so metadata can never be mistaken for a command-line option.
+IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+
+UPSTREAM_PLATFORMS = (
+    "CAPILLARY", "LS454", "ILLUMINA", "SOLID",
+    "HELICOS", "IONTORRENT", "ONT", "PACBIO",
+)
+PLATFORM_EXTENSIONS = ("DNBSEQ", "MGI")
+PLATFORM_VALUES = UPSTREAM_PLATFORMS + PLATFORM_EXTENSIONS
 
 UMI_READ_VALUES = ("", "fq1", "fq2", "both")
 DATATYPE_VALUES = ("dna", "rna")
@@ -76,7 +92,19 @@ def validate_identifier(field, value):
         raise MetadataError(f"{field} must not be empty")
     if not IDENTIFIER_RE.fullmatch(text):
         raise MetadataError(
-            f"{field} must match ^[a-zA-Z0-9_-]+$ (got {text!r})"
+            f"{field} must match ^[A-Za-z0-9_][A-Za-z0-9_-]*$ "
+            f"(start with a letter, digit or underscore; got {text!r})"
+        )
+    return text
+
+
+def validate_platform(value):
+    text = "" if value is None else str(value)
+    if text not in PLATFORM_VALUES:
+        raise MetadataError(
+            "sample_platform must be one of the upstream samples.schema.yaml "
+            f"platforms ({', '.join(UPSTREAM_PLATFORMS)}) or the documented "
+            f"port extensions ({', '.join(PLATFORM_EXTENSIONS)}); got {text!r}"
         )
     return text
 
@@ -110,8 +138,9 @@ def validate_metadata(metadata):
         )
 
     normalized = {}
-    for key in ("sample_id", "group_name", "sample_alias", "sample_platform"):
+    for key in ("sample_id", "group_name", "sample_alias"):
         normalized[key] = validate_identifier(key, metadata[key])
+    normalized["sample_platform"] = validate_platform(metadata["sample_platform"])
     if normalized["sample_alias"] == "normal":
         raise MetadataError(
             "sample_alias 'normal' is reserved for the scenario's matching "

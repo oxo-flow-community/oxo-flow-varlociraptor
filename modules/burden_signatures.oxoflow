@@ -125,7 +125,7 @@ coding_size=$(cat {input[1]})
 [ -n "$coding_size" ] || { echo "empty coding genome size" >&2; exit 1; }
 events=$(echo {config.mutational_burden_events} | tr ',' ' ')
 [ -n "$events" ] || { echo "empty mutational_burden_events" >&2; exit 1; }
-varlociraptor estimate mutational-burden --mode curve --coding-genome-size "$coding_size" --events $events --sample {config.sample_alias} < {input[0]} | vl2svg > {output}
+varlociraptor estimate mutational-burden --mode curve --coding-genome-size "$coding_size" --events $events --sample "{config.sample_alias}" < {input[0]} | vl2svg > {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/estimate-mutational-burden/{config.group_name}.{config.sample_alias}.curve.log"
@@ -150,7 +150,7 @@ coding_size=$(cat {input[1]})
 [ -n "$coding_size" ] || { echo "empty coding genome size" >&2; exit 1; }
 events=$(echo {config.mutational_burden_events} | tr ',' ' ')
 [ -n "$events" ] || { echo "empty mutational_burden_events" >&2; exit 1; }
-varlociraptor estimate mutational-burden --mode hist --coding-genome-size "$coding_size" --events $events --sample {config.sample_alias} < {input[0]} | vl2svg > {output}
+varlociraptor estimate mutational-burden --mode hist --coding-genome-size "$coding_size" --events $events --sample "{config.sample_alias}" < {input[0]} | vl2svg > {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/estimate-mutational-burden/{config.group_name}.{config.sample_alias}.hist.log"

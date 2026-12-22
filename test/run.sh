@@ -8,8 +8,12 @@ OXO=${OXO:-oxo-flow}
 echo "==> validate"
 "$OXO" validate main.oxoflow
 
-echo "==> lint (warnings are acceptable, errors are not)"
-"$OXO" lint main.oxoflow
+echo "==> lint (warnings are acceptable, errors are not; no empty input paths)"
+"$OXO" lint main.oxoflow 2>&1 | tee /tmp/oxo-lint-$$.txt
+if grep -qF "input file ''" /tmp/oxo-lint-$$.txt; then
+    echo "lint reports an empty input path (W020)"
+    exit 1
+fi
 
 echo "==> dry-run with default config"
 # oxo-flow v0.11.0 prints the plan to stderr; capture both streams

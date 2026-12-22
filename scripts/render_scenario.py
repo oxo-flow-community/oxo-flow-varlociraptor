@@ -15,15 +15,22 @@ Usage:
       --output results/scenarios/GROUP.yaml [--scenario-file FILE]
 
 When --scenario-file is a non-empty path, that hand-authored scenario YAML is
-validated and copied verbatim instead of rendering the default scenario. The
-purity argument is validated in both modes. A custom scenario must define
-the sample keys `ALIAS` and `normal` (and no other sample keys) and the six
-default event names above; validation is fail-closed before the file is
-copied.
+parsed with PyYAML (the same YAML semantics Varlociraptor consumes), validated
+and copied verbatim instead of rendering the default scenario. The purity
+argument is validated in both modes. A custom scenario must define the sample
+keys `ALIAS` and `normal` as YAML strings (and no other sample keys) and the
+six default event names above; validation is fail-closed before the file is
+copied. Generated sample keys are quoted whenever the plain alias would resolve
+as a non-string YAML scalar (numbers, booleans, null, etc.), while the shipped
+default scenario stays byte-identical.
+
+PyYAML (`python3-yaml` / `pyyaml`) is required for scenario validation.
 """
 
 import argparse
+import json
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -32,6 +39,11 @@ from validate_metadata import (  # noqa: E402
     validate_identifier,
     validate_purity,
 )
+
+try:
+    import yaml
+except ModuleNotFoundError:  # pragma: no cover - reported in validate_scenario_text
+    yaml = None
 
 REQUIRED_EVENTS = (
     "somatic_tumor_low",
@@ -42,6 +54,16 @@ REQUIRED_EVENTS = (
     "germline_het",
 )
 
+# Plain YAML scalars that would resolve to a non-string (bool/null/number) in
+# YAML 1.1/1.2 (PyYAML and serde_yaml). Any alias starting with a digit is
+# quoted as well (numbers, hex, floats). The shipped defaults tumor/normal stay
+# plain so the default scenario reference remains byte-identical.
+_PLAIN_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+_YAML_KEYWORD_KEYS = {
+    "true", "false", "null", "yes", "no", "on", "off", "y", "n",
+    "nan", "inf", "infinity",
+}
+
 
 def _num(value):
     """Compact decimal text without noisy float artefacts (0.2, not 0.1999...)."""
@@ -51,6 +73,13 @@ def _num(value):
     if text == "-0.0":
         text = "0.0"
     return text
+
+
+def _yaml_key(alias):
+    """Return a YAML mapping key that always parses back as the string alias."""
+    if _PLAIN_KEY_RE.fullmatch(alias) and alias.lower() not in _YAML_KEYWORD_KEYS:
+        return alias
+    return json.dumps(alias)
 
 
 def _validate_inputs(group, alias, purity):
@@ -70,11 +99,12 @@ def _validate_inputs(group, alias, purity):
 def render(group, alias, purity):
     purity = _validate_inputs(group, alias, purity)
     contam = 1.0 - purity
+    sample_key = _yaml_key(alias)
     return (
         f"# Pre-rendered scenario for {group} (upstream config/scenario.yaml\n"
         f"# rendered with yte; sample purity {_num(purity)} -> contamination fraction {_num(contam)}).\n"
         "samples:\n"
-        f"  {alias}:\n"
+        f"  {sample_key}:\n"
         "    resolution: 0.01\n"
         '    universe: "[0.0,1.0]"\n'
         "    contamination:\n"
@@ -94,245 +124,44 @@ def render(group, alias, purity):
     )
 
 
-def _strip_comment(line):
-    """Remove a YAML comment outside single/double quotes."""
-    quote = None
-    i = 0
-    while i < len(line):
-        ch = line[i]
-        if quote:
-            if quote == '"' and ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                if quote == "'" and i + 1 < len(line) and line[i + 1] == "'":
-                    i += 2
-                    continue
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
-            return line[:i]
-        i += 1
-    return line
-
-
-def _split_key_value(text):
-    """Split a YAML mapping entry at the first ':' outside quotes."""
-    quote = None
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if quote:
-            if quote == '"' and ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
-                    i += 2
-                    continue
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-        elif ch == ":":
-            return text[:i].strip(), text[i + 1:].strip()
-        i += 1
-    return None, text.strip()
-
-
-def _unquote(value):
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        inner = value[1:-1]
-        if value[0] == "'":
-            return inner.replace("''", "'")
-        return (
-            inner.replace("\\\\", "\\")
-            .replace('\\"', '"')
-            .replace("\\n", "\n")
-            .replace("\\t", "\t")
-        )
-    return value
-
-
-def _flow_mapping_keys(text):
-    """Extract top-level keys from a YAML flow mapping `{k: v, ...}`."""
-    text = text.strip()
-    if not text.startswith("{"):
-        return None
-    keys = []
-    depth = 0
-    quote = None
-    key_start = None
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if quote:
-            if quote == '"' and ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                if quote == "'" and i + 1 < len(text) and text[i + 1] == "'":
-                    i += 2
-                    continue
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-            i += 1
-            continue
-        if ch in "{[":
-            depth += 1
-            if depth == 1 and ch == "{" and key_start is None:
-                key_start = i + 1
-            i += 1
-            continue
-        if ch in "}]":
-            if depth == 1 and ch == "}":
-                break
-            depth -= 1
-            i += 1
-            continue
-        if depth == 1:
-            if ch == ":" and key_start is not None:
-                key = _unquote(text[key_start:i].strip())
-                if key:
-                    keys.append(key)
-                # Skip the value to the next top-level comma or closing brace.
-                i += 1
-                value_depth = 0
-                value_quote = None
-                while i < len(text):
-                    c = text[i]
-                    if value_quote:
-                        if value_quote == '"' and c == "\\":
-                            i += 2
-                            continue
-                        if c == value_quote:
-                            if (
-                                value_quote == "'"
-                                and i + 1 < len(text)
-                                and text[i + 1] == "'"
-                            ):
-                                i += 2
-                                continue
-                            value_quote = None
-                        i += 1
-                        continue
-                    if c in ("'", '"'):
-                        value_quote = c
-                        i += 1
-                        continue
-                    if c in "{[":
-                        value_depth += 1
-                        i += 1
-                        continue
-                    if c in "}]":
-                        if value_depth == 0 and c == "}":
-                            return keys
-                        if value_depth > 0:
-                            value_depth -= 1
-                        i += 1
-                        continue
-                    if c == "," and value_depth == 0:
-                        i += 1
-                        break
-                    i += 1
-                key_start = i
-                continue
-            if ch == ",":
-                key_start = i + 1
-        i += 1
-    return keys
-
-
-def _mapping_keys(block_lines):
-    """Return direct mapping keys of a YAML block mapping."""
-    if not block_lines:
-        return []
-    min_indent = min(indent for indent, _ in block_lines)
-    keys = []
-    for indent, content in block_lines:
-        if indent != min_indent or content.startswith("- "):
-            continue
-        key, _ = _split_key_value(content)
-        if key is not None:
-            keys.append(_unquote(key))
-    return keys
-
-
-def _parse_sections(text):
-    lines = text.splitlines()
-    sections = {}
-    i = 0
-    while i < len(lines):
-        cleaned = _strip_comment(lines[i]).rstrip()
-        if not cleaned.strip() or cleaned.strip() in ("---", "..."):
-            i += 1
-            continue
-        indent = len(cleaned) - len(cleaned.lstrip(" "))
-        if indent != 0:
-            raise MetadataError(
-                f"scenario YAML: unexpected indentation at line {i + 1}"
-            )
-        key, value = _split_key_value(cleaned)
-        if key is None or not key:
-            raise MetadataError(
-                f"scenario YAML: expected a top-level mapping at line {i + 1}"
-            )
-        key = _unquote(key)
-        value = value.strip()
-        if value == "":
-            block_lines = []
-            j = i + 1
-            while j < len(lines):
-                sub = _strip_comment(lines[j]).rstrip()
-                if sub.strip():
-                    sub_indent = len(sub) - len(sub.lstrip(" "))
-                    if sub_indent == 0:
-                        break
-                    block_lines.append((sub_indent, sub.strip()))
-                j += 1
-            sections[key] = ("block", block_lines, value)
-            i = j
-        else:
-            sections[key] = ("scalar", [], value)
-            i += 1
-    return sections
-
-
-def _section_keys(section):
-    kind, block_lines, value = section
-    if kind == "block":
-        return _mapping_keys(block_lines)
-    flow = _flow_mapping_keys(value)
-    if flow is None:
-        raise MetadataError(
-            "scenario YAML: expected a mapping for a top-level section"
-        )
-    return flow
-
-
 def validate_scenario_text(text, alias):
-    """Fail closed unless a scenario defines the port's required contract."""
-    try:
-        sections = _parse_sections(text)
-    except MetadataError:
-        raise
-    except Exception as exc:  # pragma: no cover - defensive parser guard
-        raise MetadataError(f"scenario YAML could not be parsed: {exc}") from exc
+    """Fail closed unless a scenario is valid YAML with the required contract.
 
-    if "samples" not in sections:
+    Uses PyYAML ``safe_load`` so anchors/aliases, merge keys, multi-line flow
+    mappings, comments and a UTF-8 BOM are handled with real YAML semantics,
+    and malformed YAML (unclosed flow mappings, unbalanced quotes, trailing
+    content, multiple documents) is rejected before copying. Typed key
+    semantics match Varlociraptor's string-keyed scenario map: unquoted
+    numeric/boolean/null sample or event keys are rejected.
+    """
+    if yaml is None:
+        raise MetadataError(
+            "PyYAML is required for scenario YAML validation; install "
+            "python3-yaml (or `python3 -m pip install pyyaml`)"
+        )
+    parse_text = text.lstrip("﻿")
+    try:
+        data = yaml.safe_load(parse_text)
+    except yaml.YAMLError as exc:
+        detail = str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__
+        raise MetadataError(f"scenario YAML could not be parsed: {detail}") from None
+
+    if not isinstance(data, dict):
+        raise MetadataError("scenario YAML must be a top-level mapping")
+
+    if "samples" not in data or not isinstance(data["samples"], dict):
         raise MetadataError("scenario YAML is missing the top-level 'samples' mapping")
-    if "events" not in sections:
+    if "events" not in data or not isinstance(data["events"], dict):
         raise MetadataError("scenario YAML is missing the top-level 'events' mapping")
 
-    sample_keys = _section_keys(sections["samples"])
+    samples = data["samples"]
+    non_string = [key for key in samples if not isinstance(key, str)]
+    if non_string:
+        raise MetadataError(
+            "scenario YAML sample keys must be strings; unquoted YAML scalar "
+            f"key(s) resolved non-string: {non_string!r}"
+        )
+    sample_keys = [str(key) for key in samples]
     expected_samples = {alias, "normal"}
     if set(sample_keys) != expected_samples:
         raise MetadataError(
@@ -340,7 +169,14 @@ def validate_scenario_text(text, alias):
             f"{sorted(expected_samples)}; got {sorted(set(sample_keys))}"
         )
 
-    event_keys = set(_section_keys(sections["events"]))
+    events = data["events"]
+    non_string_events = [key for key in events if not isinstance(key, str)]
+    if non_string_events:
+        raise MetadataError(
+            "scenario YAML event keys must be strings; unquoted YAML scalar "
+            f"key(s) resolved non-string: {non_string_events!r}"
+        )
+    event_keys = [str(key) for key in events]
     missing = [event for event in REQUIRED_EVENTS if event not in event_keys]
     if missing:
         raise MetadataError(

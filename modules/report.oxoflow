@@ -190,6 +190,9 @@ input = [
     "resources/datavzrd/variant-calls.variables.json",
     "results/tables/oncoprints/all.some_id/label_sortings/.completed",
     "results/tables/oncoprints/all.some_id/color-domains.json",
+    "scripts/datavzrd.py",
+    "scripts/report_variables.py",
+    "scripts/validate_metadata.py",
 ]
 output = ["results/datavzrd-report/all.some_id.variants.fdr-controlled/index.html"]
 target = true
@@ -219,6 +222,9 @@ input = [
     "results/coverage/{config.group_name}.csv",
     "resources/datavzrd/gene-coverage-template.datavzrd.yaml",
     "resources/datavzrd/gene-coverage.variables.json",
+    "scripts/datavzrd.py",
+    "scripts/report_variables.py",
+    "scripts/validate_metadata.py",
 ]
 output = ["results/datavzrd-report/{config.group_name}.coverage/index.html"]
 target = true
@@ -274,6 +280,9 @@ input = [
     "results/tables/{config.group_name}/{config.group_name}.some_id.fusions.joined.fdr-controlled.parquet",
     "resources/datavzrd/fusion-calls-template.datavzrd.yaml",
     "resources/datavzrd/fusion-calls.variables.json",
+    "scripts/datavzrd.py",
+    "scripts/report_variables.py",
+    "scripts/validate_metadata.py",
 ]
 output = ["results/datavzrd-report/all.some_id.fusions.fdr-controlled/index.html"]
 target = true
