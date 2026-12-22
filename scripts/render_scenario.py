@@ -311,6 +311,47 @@ def render(group, alias, purity):
 
 
 _RUST_FLOAT_RE = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
+
+
+def _is_rust_float_literal(text):
+    """Linear-time equivalent of ``_RUST_FLOAT_RE.fullmatch(text)``.
+
+    The equivalent regex backtracks quadratically on long malformed scalars
+    (e.g. ``"1" * 100000 + "x"`` takes minutes to reject), so the scalar
+    classifier walks the same grammar in a single pass instead: an operator
+    -authored pathological scenario file fails closed fast. Differential
+    tests (test_sample_parameterization.py) pin this scanner to the regex
+    oracle; keep the two in sync.
+    """
+    n = len(text)
+    i = 0
+    if i < n and text[i] in "+-":
+        i += 1
+    int_digits = 0
+    while i < n and "0" <= text[i] <= "9":
+        i += 1
+        int_digits += 1
+    if i < n and text[i] == ".":
+        i += 1
+        frac_digits = 0
+        while i < n and "0" <= text[i] <= "9":
+            i += 1
+            frac_digits += 1
+        if int_digits == 0 and frac_digits == 0:
+            return False
+    elif int_digits == 0:
+        return False
+    if i < n and text[i] in "eE":
+        i += 1
+        if i < n and text[i] in "+-":
+            i += 1
+        exp_digits = 0
+        while i < n and "0" <= text[i] <= "9":
+            i += 1
+            exp_digits += 1
+        if exp_digits == 0:
+            return False
+    return i == n
 _ASCII_INT_RE = re.compile(r"^[+-]?[0-9]+$")
 _HEX_DIGITS_RE = re.compile(r"^[0-9a-fA-F]+$")
 _OCT_DIGITS_RE = re.compile(r"^[0-7]+$")
@@ -424,7 +465,7 @@ def _resolve_plain_scalar(text):
         return "inf", float("-inf")
     if text in (".nan", ".NaN", ".NAN"):
         return "nan", float("nan")
-    if _RUST_FLOAT_RE.fullmatch(text):
+    if _is_rust_float_literal(text):
         try:
             value = float(text)
         except (ValueError, OverflowError):
@@ -896,7 +937,7 @@ def _validate_resolution(value, path):
             f"scenario YAML {path} must be a number in (0, 1), got {_yaml_kind(value)}"
         )
     text = value.text
-    if not _RUST_FLOAT_RE.fullmatch(text):
+    if not _is_rust_float_literal(text):
         raise MetadataError(
             f"scenario YAML {path} must be a number in (0, 1) using Rust f64 "
             f"syntax (no spaces/underscores), got {text!r}"
