@@ -29,30 +29,37 @@ Conservative Varlociraptor preflight: top-level keys are restricted to
 `expressions`, `events`, `samples` and `species`; sample/species/contamination
 mappings reject unknown fields; event/expression formulas and VAF universe
 strings/maps are checked against Varlociraptor's formula.pest grammar (including
-the literal `l2fc(` prefix, no inline whitespace before `(`); formula parsing is
-linear in input size with a maximum nesting depth of 128. Inheritance variants
-and u32 ploidy values are validated; duplicate keys/fields are rejected; UTF-8
-BOM and YAML merge keys (`<<`) are rejected because yaml-rust 0.4.5 / serde_yaml
-0.8 do not support them; explicit null is accepted for optional fields only.
+the literal `l2fc(` prefix, with no inline whitespace before `(`); formula
+parsing is linear in input size with a conservative maximum nesting depth of 10
+(parenthesized/negated levels; upstream pest grows ~3^depth, with debug-probe
+times depth 12 ~4.7s and depth 13 ~13.8s). Inheritance variants and u32 ploidy
+values are validated; duplicate keys/fields are rejected; UTF-8 BOM and YAML
+merge keys (`<<`) are rejected because yaml-rust 0.4.5 / serde_yaml 0.8 do not
+support them. Explicit null is accepted for optional fields only (plain `key:`,
+`~`, or `null`; quoted empties remain strings).
 
 Scalar checking uses a raw-lexeme YAML loader (not PyYAML SafeLoader coercions):
 plain/quoted/block style is preserved and scalar acceptance mirrors serde_yaml
-0.8.26 for the modeled fields, so plain lowercase `true`/`false` are the only
-booleans, quoted `"true"`/`"0.01"` are rejected where serde expects bool/f64/u32,
-YAML 1.1 spellings (`True`, `yes`, `on`, octal `02`, `1_0`) are not accepted,
-YAML 1.2 `0x`/`0o`/`0b` integers and `.inf`/`.nan` floats follow serde_yaml,
-and resolution strings must parse with Rust f64 syntax (no spaces/underscores).
-Explicit YAML scalar tags (`!!str`, `!!bool`, ...) are rejected fail-closed.
-Shared anchors/aliases are accepted; cyclic mappings are rejected. Multi-line
-flow mappings, comments, document markers and the shipped default render stay
-supported. Deliberate fail-closed restrictions beyond serde_yaml (sample/event
-keys must be strings, formula identifiers have no embedded spaces, inheritance
-payloads must be complete without extra fields or empty names and with string
-sample-name fields, struct fields must use mapping form, contamination.by must
-be a non-empty name and fraction finite in [0, 1], and duplicate map keys are
-rejected) are documented in README. This is a
-conservative preflight, not a full reimplementation of Varlociraptor's parser
-or runtime semantics; Varlociraptor remains canonical.
+0.8.26 for the modeled fields. Plain lowercase `true`/`false` are the only
+booleans; quoted `"true"`/`"0.01"` are rejected where serde expects bool/f64/u32;
+YAML 1.1 spellings (`True`, `yes`, `on`, octal `02`, `1_0`) are not accepted.
+YAML 1.2 `0x`/`0o`/`0b` integers (including Rust `from_str_radix` forms such as
+`0x+10`) and `.inf`/`.nan` floats follow serde_yaml, while u128/i128-only
+integers are rejected for f64 fields by serde's f64 visitor. Resolution strings
+must parse with Rust f64 syntax (no spaces/underscores). Explicit YAML scalar
+tags (`!!str`, `!!bool`, ...) are rejected fail-closed. Shared anchors/aliases
+are accepted; cyclic mappings are rejected. Multi-line flow mappings, comments,
+document markers and the shipped default render stay supported.
+
+Deliberate fail-closed restrictions beyond serde_yaml (documented in README)
+are: sample/event/expression keys and universe/ploidy contig/sex keys must
+resolve as strings; formula identifiers have no embedded spaces or comments;
+inheritance payloads must be complete without extra fields or empty names and
+with string sample-name fields; struct fields must use mapping form;
+contamination.by must be a non-empty name and fraction finite in [0, 1]; and
+duplicate map keys are rejected. This is a conservative preflight, not a full
+reimplementation of Varlociraptor's parser or runtime semantics; Varlociraptor
+remains canonical.
 
 PyYAML (`python3-yaml` / `pyyaml`) is required for scenario validation on every
 calling::render_scenario run (both the generated default and custom files).
@@ -320,11 +327,39 @@ def _yaml_kind(value):
     return type(value).__name__
 
 
+_DECIMAL_INT_MAX_DIGITS = 39  # u128::MAX/i128::MIN have 39 decimal digits
+_RADIX_MAX_DIGITS = {16: 16, 8: 22, 2: 64}  # u64::MAX in hex/oct/bin
+
+
+def _radix_magnitude(digits, base, digit_re, allow_plus, max_value):
+    """Parse Rust from_str_radix digits (optionally with one leading +).
+
+    Returns the unsigned magnitude, or None when serde_yaml's from_str_radix
+    call would fail/overflow. Leading zeros are accepted without materializing
+    a huge integer.
+    """
+    if allow_plus and digits.startswith("+"):
+        digits = digits[1:]
+    if not digits or not digit_re.fullmatch(digits):
+        return None
+    stripped = digits.lstrip("0")
+    if not stripped:
+        return 0
+    if len(stripped) > _RADIX_MAX_DIGITS[base]:
+        return None
+    value = int(stripped, base)
+    return value if value <= max_value else None
+
+
 def _resolve_plain_scalar(text):
     """Mirror serde_yaml 0.8.26 visit_untagged_str for a plain scalar.
 
-    Returns (kind, value): kind is one of null/bool/int/float/inf/nan/str.
-    Explicitly quoted or block scalars are strings before this resolver.
+    Returns (kind, value): kind is one of
+    null/bool/int/int128/float/inf/nan/str. ``int`` covers u64/i64 values
+    (which serde's f64 visitor accepts); ``int128`` covers u128/i128-only
+    values (which serde_yaml 0.8.26 cannot deserialize into f64). Decimal
+    conversion is bounded before int() so Python 3.11+'s 4300-digit limit
+    cannot escape as an uncaught ValueError.
     """
     if text in ("~", "null"):
         return "null", None
@@ -337,30 +372,52 @@ def _resolve_plain_scalar(text):
         ("0o", 8, _OCT_DIGITS_RE),
         ("0b", 2, _BIN_DIGITS_RE),
     ):
-        for sign, negative in (("", False), ("+", False), ("-", True)):
-            if text.startswith(sign + prefix):
-                digits = text[len(sign + prefix):]
-                if digits and digit_re.fullmatch(digits):
-                    number = int(digits, base)
-                    if negative:
-                        number = -number
-                        if -(1 << 63) <= number <= (1 << 63) - 1:
-                            return "int", number
-                    elif number <= (1 << 64) - 1:
-                        return "int", number
-                break
+        rest = None
+        if text.startswith(prefix):
+            rest = text[len(prefix):]
+        elif text.startswith("+" + prefix):
+            rest = text[len(prefix) + 1:]
+        if rest is not None:
+            value = _radix_magnitude(
+                rest, base, digit_re, True, (1 << 64) - 1
+            )
+            if value is not None:
+                return "int", value
+        if text.startswith("-" + prefix):
+            rest = text[len(prefix) + 1:]
+            magnitude = _radix_magnitude(
+                rest, base, digit_re, False, 1 << 63
+            )
+            if magnitude is not None:
+                return "int", -magnitude
     unsigned_digits = text.lstrip("+-")
     if (len(unsigned_digits) > 1 and unsigned_digits.startswith("0")
             and all("0" <= char <= "9" for char in unsigned_digits)):
         # Leading-zero decimal numerals are strings in YAML 1.2 / serde_yaml.
         return "str", text
     if _ASCII_INT_RE.fullmatch(text):
-        number = int(text)
-        if 0 <= number <= (1 << 64) - 1 or -(1 << 63) <= number < 0:
-            return "int", number
-        if 0 <= number <= (1 << 128) - 1 or -(1 << 127) <= number < 0:
-            return "int", number
-        # Beyond i128/u128 serde_yaml falls through to f64 parsing.
+        sign = "-" if text.startswith("-") else (
+            "+" if text.startswith("+") else ""
+        )
+        digits = text[1:] if sign else text
+        if len(digits) <= _DECIMAL_INT_MAX_DIGITS:
+            magnitude = int(digits)
+            if sign != "-":
+                if magnitude <= (1 << 64) - 1:
+                    return "int", magnitude
+                if magnitude <= (1 << 128) - 1:
+                    return "int128", magnitude
+            else:
+                value = -magnitude
+                if value >= -(1 << 63):
+                    return "int", value
+                if value >= -(1 << 127):
+                    return "int128", value
+        # Above u128/i128 with >309 digits (leading-zero forms are strings
+        # above), serde_yaml's f64 parse overflows to non-finite and falls
+        # through to visit_str; avoid int()/float() on unbounded text.
+        if len(digits) > 309:
+            return "str", text
     if text.lstrip("+") in (".inf", ".Inf", ".INF"):
         return "inf", float("inf")
     if text in ("-.inf", "-.Inf", "-.INF"):
@@ -368,7 +425,10 @@ def _resolve_plain_scalar(text):
     if text in (".nan", ".NaN", ".NAN"):
         return "nan", float("nan")
     if _RUST_FLOAT_RE.fullmatch(text):
-        value = float(text)
+        try:
+            value = float(text)
+        except (ValueError, OverflowError):
+            return "str", text
         if math.isfinite(value):
             return "float", value
     return "str", text
@@ -389,10 +449,10 @@ def _key_is_serde_string(key):
 
 
 def _is_option_null(value):
-    # serde_yaml deserialize_option: only a plain scalar exactly ~ or null is
-    # None; quoted "null"/"~" is Some(string) and must type-check normally.
+    # serde_yaml deserialize_option maps plain ~/null/empty scalars to None;
+    # quoted "null"/"~"/"" is Some(string) and must type-check normally.
     return (isinstance(value, _RawScalar) and value.plain
-            and value.text in ("~", "null"))
+            and value.text in ("~", "null", ""))
 
 
 def _raw_boolean(value, path):
@@ -418,6 +478,12 @@ def _raw_f64(value, path):
         return float(number)
     if kind in ("float", "inf", "nan"):
         return number
+    if kind == "int128":
+        raise MetadataError(
+            f"scenario YAML {path} must be a number; serde_yaml 0.8.26 rejects "
+            f"128-bit integer {value.text!r} for f64 fields (visit_i128/u128 "
+            "are unsupported by serde's f64 visitor)"
+        )
     raise MetadataError(
         f"scenario YAML {path} must be a valid YAML number "
         f"(serde_yaml scalar form), got {value.text!r}"
@@ -482,7 +548,12 @@ class _GrammarError(ValueError):
     pass
 
 
-MAX_FORMULA_DEPTH = 128
+# Upstream formula.pest parses nested parenthesized subformulas with a
+# ~3^depth combinatorial shape (debug pest probe: depth 12 ~4.7s, depth 13
+# ~13.8s, depth 14 >15s; depth 10 ~0.4-1.1s). Cap preflight nesting at 10
+# parenthesized/negated levels so accepted formulas cannot practically stall
+# canonical Varlociraptor parsing after the preflight.
+MAX_FORMULA_DEPTH = 10
 
 
 class _ScenarioGrammarParser:
@@ -493,9 +564,9 @@ class _ScenarioGrammarParser:
     conjunctions/disjunctions/negations and parenthesized subformulas).
     Parenthesized expressions are parsed once rather than through the three
     overlapping pest alternatives, so deeply nested formulas stay linear;
-    nesting is bounded by MAX_FORMULA_DEPTH with a clean error. This is a
-    conservative preflight check; Varlociraptor's pest parser remains the
-    canonical runtime parser.
+    nesting is bounded by MAX_FORMULA_DEPTH (10 conservative levels) with a
+    clean error. This is a conservative preflight check; Varlociraptor's pest
+    parser remains the canonical runtime parser.
     """
 
     def __init__(self, text):
@@ -647,29 +718,39 @@ class _ScenarioGrammarParser:
         self.pos = start
         raise _GrammarError(str(last_error) if last_error else "expected a formula term")
 
+    def _depth_error(self):
+        return _GrammarError(
+            "formula nesting exceeds conservative maximum depth "
+            f"{MAX_FORMULA_DEPTH} (parenthesized/negation levels)"
+        )
+
     def _subformula(self, depth=0):
+        # depth = current open parenthesis/negation nesting level.
         if depth > MAX_FORMULA_DEPTH:
-            raise _GrammarError(
-                f"formula nesting exceeds maximum depth {MAX_FORMULA_DEPTH}"
-            )
+            raise self._depth_error()
         self._skip()
         if self.pos >= self.length:
             raise _GrammarError("expected a subformula")
         char = self.text[self.pos]
         if char == "(":
-            return self._parenthesized(depth)
+            if depth >= MAX_FORMULA_DEPTH:
+                raise self._depth_error()
+            return self._parenthesized(depth + 1)
         if char == "!":
+            if depth >= MAX_FORMULA_DEPTH:
+                raise self._depth_error()
             self.pos += 1
             self._subformula(depth + 1)
             return "negation"
         return self._simple_subformula()
 
     def _parenthesized(self, depth):
+        # depth already counts this opening parenthesis.
         self.pos += 1  # '('
         self._skip()
         if self.pos >= self.length or self.text[self.pos] == ")":
             raise _GrammarError("empty parenthesized subformula")
-        self._subformula(depth + 1)
+        self._subformula(depth)
         self._skip()
         if self.pos < self.length and self.text[self.pos] == ")":
             self.pos += 1
@@ -678,12 +759,12 @@ class _ScenarioGrammarParser:
             raise _GrammarError("expected ')' or '&'/'|' inside parentheses")
         operator = self.text[self.pos]
         self.pos += 1
-        self._subformula(depth + 1)
+        self._subformula(depth)
         while True:
             self._skip()
             if self.pos < self.length and self.text[self.pos] == operator:
                 self.pos += 1
-                self._subformula(depth + 1)
+                self._subformula(depth)
             else:
                 break
         self._skip()
@@ -725,12 +806,12 @@ class _ScenarioGrammarParser:
         if self.pos < self.length and self.text[self.pos] in "&|":
             operator = self.text[self.pos]
             self.pos += 1
-            self._subformula(1)
+            self._subformula(0)
             while True:
                 self._skip()
                 if self.pos < self.length and self.text[self.pos] == operator:
                     self.pos += 1
-                    self._subformula(1)
+                    self._subformula(0)
                 else:
                     break
         elif kind == "paren":
@@ -1037,13 +1118,16 @@ def validate_scenario_text(text, alias):
     aliases, comments and multi-line flow mappings are parsed as YAML, while
     scalar lexemes retain their plain/quoted style so the preflight can apply
     serde_yaml 0.8.26 scalar rules (plain lowercase true/false only, YAML 1.2
-    numbers, no unquoted quoted-string coercion). UTF-8 BOMs, YAML merge keys,
+    numbers including radix-plus Rust forms, 128-bit integers rejected for
+    f64 fields, no unquoted quoted-string coercion). UTF-8 BOMs, YAML merge keys,
     duplicate keys, complex keys, unknown top-level/sample/species/contamination
     fields, malformed formulas/universes, malformed inheritance/ploidy values
-    and invalid schemas are rejected before copying. Explicit null is allowed
-    for Option fields only. A few deliberate fail-closed restrictions remain
-    (documented in README): sample/event keys must resolve as strings, formula
-    identifiers have no embedded spaces, inheritance payloads must be complete
+    and invalid schemas are rejected before copying. Explicit null/empty is
+    allowed for Option fields only (plain key:/~/null; quoted empties are
+    strings). A few deliberate fail-closed restrictions remain
+    (documented in README): sample/event/expression and universe/ploidy keys
+    must resolve as strings, formula nesting is capped at 10 and identifiers
+    have no embedded spaces/comments, inheritance payloads must be complete
     without extra fields or empty names, species must be a mapping, contamination
     fraction must be finite in [0, 1], and duplicate map keys are rejected.
     This is a conservative preflight, not a full reimplementation of

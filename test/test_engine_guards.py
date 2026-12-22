@@ -68,6 +68,16 @@ SHARED_PLOIDY_ALIAS_SCENARIO = CUSTOM_SCENARIO + """species:
     female: *p
 """
 
+RADIX_PLUS_SCENARIO = CUSTOM_SCENARIO.replace(
+    "    resolution: 0.01\n",
+    "    resolution: 0.01\n"
+    "    ploidy: 0x+10\n"
+    "    germline-mutation-rate: 0x+10\n",
+    1,
+).replace(
+    "      fraction: 0.5\n", "      fraction: 0b+1\n", 1,
+) + "species:\n  heterozygosity: 0o+10\n"
+
 IGNORE = shutil.ignore_patterns(
     ".git", ".oxo-flow", "results", "logs", "__pycache__", "*.pyc"
 )
@@ -219,6 +229,17 @@ def check_invalidation(repo, env):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert scenario.read_text() == SHARED_PLOIDY_ALIAS_SCENARIO
 
+    # 2e. R6-2: Rust from_str_radix forms (0x+10/0b+1/0o+10) are integers
+    # and pass through the engine's preflight for numeric fields.
+    radix_scenario = repo / "radix-plus.yaml"
+    radix_scenario.write_text(RADIX_PLUS_SCENARIO)
+    proc = run_target(
+        repo, env, "sample_alias=sampleA", "sample_purity=0.5",
+        "scenario_file=" + str(radix_scenario),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert scenario.read_text() == RADIX_PLUS_SCENARIO
+
     # 3. Invalid custom scenario is rejected; no stale output survives.
     custom.write_text(CUSTOM_SCENARIO.replace(
         "  sampleA:\n", "  wrongAlias:\n", 1
@@ -296,6 +317,48 @@ def check_invalidation(repo, env):
                 "    resolution: 0.01\n    fragment_end_bias: !!bool true\n", 1,
             ),
             "explicit YAML scalar tags",
+        ),
+        # R6-1: u128-only integer rejected for f64 by serde's f64 visitor.
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n"
+                "    germline-mutation-rate: 18446744073709551616\n", 1,
+            ),
+            "128-bit integer",
+        ),
+        # R6-2: radix-plus resolves as integer, not string, in Sex / map keys.
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    sex: 0x+10\n", 1,
+            ),
+            "sex must be a string",
+        ),
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    ploidy: {0x+10: 2}\n", 1,
+            ),
+            "ploidy",
+        ),
+        # R6-3: >4300-digit decimal fails cleanly (no int-limit traceback).
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    germline-mutation-rate: "
+                + "1" * 4301 + "\n", 1,
+            ),
+            "germline-mutation-rate",
+        ),
+        # R6-4: nesting deeper than the conservative cap 10 fails closed.
+        (
+            CUSTOM_SCENARIO.replace(
+                'somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"',
+                'somatic_tumor_low: "normal:0.5 & ' + "(" * 12
+                + 'normal:0.5' + ")" * 12 + '"', 1,
+            ),
+            "maximum depth",
         ),
     ]
     for content, expected in invalid_custom:

@@ -9,13 +9,14 @@ scenario and report entry:
   * render_scenario.py renders the default scenario byte-identically, quotes
     YAML-ambiguous alias keys, honours sample_alias/sample_purity, validates
     and copies custom scenario YAML through the conservative Varlociraptor
-    preflight (raw YAML scalar forms matching serde_yaml 0.8.26, l2fc literal
-    grammar, formulas/universes, inheritance/ploidy, duplicate keys, explicit
-    null options; shared anchors/aliases and multi-line flow accepted; BOM,
-    merge keys, unknown fields, malformed YAML, cyclic aliases and non-string
-    keys rejected; nested-parenthesis formulas parsed linearly with a bounded
-    depth), and rejects invalid purity/identifiers, wrong sample keys or
-    missing default events;
+    preflight (raw YAML scalar forms matching serde_yaml 0.8.26 including
+    radix-plus and 128-bit f64 rejection, l2fc literal grammar,
+    formulas/universes, inheritance/ploidy, duplicate keys, explicit null
+    options; shared anchors/aliases and multi-line flow accepted; BOM, merge
+    keys, unknown fields, malformed YAML, cyclic aliases and non-string keys
+    rejected; nested-parenthesis formulas parsed linearly with a conservative
+    10-level depth cap), and rejects invalid purity/identifiers, wrong sample
+    keys or missing default events;
   * report_variables.py substitutes the datavzrd metadata tokens (without
     rescanning substituted values containing paired __), reproduces the prior
     baseline variables documents (including the fusions report under its
@@ -415,6 +416,69 @@ def check_render_scenario():
             "    male: &p {all: 2}\n"
             "    female: *p\n"
         ),
+        "empty_optional_fields": (
+            "samples:\n"
+            "  sampleA:\n"
+            "    contamination:\n"
+            "    universe:\n"
+            "    ploidy:\n"
+            "    inheritance:\n"
+            "    sex:\n"
+            "    somatic-effective-mutation-rate:\n"
+            "    germline-mutation-rate:\n"
+            "  normal: {}\n"
+            + events
+            + "species:\n"
+            "  heterozygosity:\n"
+            "  germline-mutation-rate:\n"
+            "  somatic-effective-mutation-rate:\n"
+            "  ploidy:\n"
+            "  genome-size:\n"
+        ),
+        "empty_species_null": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n"
+        ),
+        "f64_int_boundaries_valid": (
+            "samples:\n"
+            "  sampleA:\n"
+            "    resolution: 0.01\n"
+            "    germline-mutation-rate: 18446744073709551615\n"
+            "    somatic-effective-mutation-rate: -9223372036854775808\n"
+            "  normal:\n"
+            "    resolution: 0.1\n"
+            + events
+            + "species:\n"
+            "  heterozygosity: 340282366920938463463374607431768211456\n"
+            "  germline-mutation-rate: -170141183460469231731687303715884105729\n"
+            "  somatic-effective-mutation-rate: 9223372036854775807\n"
+            "  genome-size: -9223372036854775808\n"
+            "  variant-fractions: {indel: 18446744073709551615, "
+            "mnv: 9223372036854775808, "
+            "sv: 340282366920938463463374607431768211456}\n"
+        ),
+        "radix_plus_valid": (
+            "samples:\n"
+            "  sampleA:\n"
+            "    resolution: 0.01\n"
+            "    ploidy: 0x+10\n"
+            "    contamination: {by: normal, fraction: 0b+1}\n"
+            "    germline-mutation-rate: 0x+10\n"
+            "    somatic-effective-mutation-rate: +0o+10\n"
+            "  normal:\n"
+            "    resolution: 0.1\n"
+            "    ploidy: {all: 0o+10}\n"
+            + events
+            + "species:\n"
+            "  heterozygosity: 0o+10\n"
+            "  ploidy: 0x+10\n"
+            "  variant-fractions: {indel: 0x+10, mnv: 0o+10, sv: 0b+10}\n"
+        ),
+        "radix_plus_sex_ploidy_valid": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n"
+            "  ploidy: {male: {all: 0x+10}, female: +0o+10}\n"
+        ),
     }
     # R3-2: match Varlociraptor's serde_yaml 0.8 / deny_unknown_fields
     # contract — BOM, merge keys and unknown fields are rejected, not accepted.
@@ -701,6 +765,80 @@ def check_render_scenario():
         "contamination.by",
     )
 
+    # R6-1: serde_yaml 0.8.26 resolves u128/i128-only decimal integers, but
+    # serde's f64 visitor rejects visit_u128/visit_i128; all 9 unbounded f64
+    # fields must reject them (while u64/i64 and beyond-i128 f64 fallbacks pass).
+    u128_value = "18446744073709551616"
+    for key in ("germline-mutation-rate", "somatic-effective-mutation-rate"):
+        malformed_yaml[f"u128_sample_{key}"] = (
+            _sample_field_doc(f"{key}: {u128_value}"),
+            "128-bit integer",
+        )
+    for key in (
+        "heterozygosity", "germline-mutation-rate",
+        "somatic-effective-mutation-rate", "genome-size",
+    ):
+        malformed_yaml[f"u128_species_{key}"] = (
+            CUSTOM_SCENARIO + f"species:\n  {key}: {u128_value}\n",
+            "128-bit integer",
+        )
+    for key in ("indel", "mnv", "sv"):
+        malformed_yaml[f"u128_vfrac_{key}"] = (
+            CUSTOM_SCENARIO
+            + f"species:\n  variant-fractions: {{{key}: {u128_value}}}\n",
+            "128-bit integer",
+        )
+    for index, value in enumerate((
+        "18446744073709551616",
+        "+18446744073709551616",
+        "100000000000000000000",
+        "340282366920938463463374607431768211455",
+        "-9223372036854775809",
+        "-170141183460469231731687303715884105728",
+        "-100000000000000000000",
+        "1" * 4300,
+        "1" * 4301,
+        "1" * 5000,
+    )):
+        malformed_yaml[f"f64_integer_reject_{index}"] = (
+            _sample_field_doc(f"germline-mutation-rate: {value}"),
+            "germline-mutation-rate",
+        )
+
+    # R6-2: Rust from_str_radix accepts one leading '+' after the radix
+    # prefix (0x+10/0o+10/0b+10 and +0x...), so these are u64 integers, not
+    # strings: numeric fields accept them while Sex/untagged map keys reject.
+    for index, value in enumerate((
+        "0x+10", "0o+10", "0b+10", "+0x+10", "+0o+10", "+0b+10",
+    )):
+        malformed_yaml[f"sex_radix_plus_{index}"] = (
+            _sample_field_doc(f"sex: {value}"),
+            "sex must be a string",
+        )
+    malformed_yaml["ploidy_key_radix_plus"] = (
+        _sample_field_doc("ploidy: {0x+10: 2}"),
+        "ploidy",
+    )
+    malformed_yaml["universe_key_radix_plus"] = (
+        _universe_doc('{0o+10: "0.5"}'),
+        "contig keys",
+    )
+    malformed_yaml["species_ploidy_key_radix_plus"] = (
+        CUSTOM_SCENARIO + "species:\n  ploidy: {0b+10: 2}\n",
+        "species.ploidy",
+    )
+    malformed_yaml["rate_negative_radix_plus"] = (
+        _sample_field_doc("germline-mutation-rate: -0x+10"),
+        "germline-mutation-rate",
+    )
+
+    # R6-3: >4300-digit decimals must fail cleanly (no Python int-limit
+    # ValueError traceback) in numeric and ploidy paths.
+    malformed_yaml["ploidy_huge_decimal"] = (
+        _sample_field_doc("ploidy: " + "1" * 5000),
+        "ploidy",
+    )
+
     with tempfile.TemporaryDirectory(prefix="render-scenario-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
         custom = tmp / "custom.yaml"
@@ -807,24 +945,76 @@ def check_render_scenario():
                 assert expected_error in str(exc), (name, expected_error, str(exc))
             else:
                 raise AssertionError(f"malformed YAML ({name}) was accepted")
-        # R5-4: nested parentheses are parsed linearly (not 3^depth) and
-        # bounded with a clean preflight error instead of hanging/RecursionError.
-        for depth in (12, 15, 40):
+        # R5-4/R6-4: parser is linear, and nesting is capped at conservative
+        # depth 10 (upstream pest grows ~3^depth: depth 12 ~4.7s, depth 13
+        # ~13.8s, depth 14 >15s in the review probe). Depth <=10 is fast;
+        # 11+ fails closed quickly instead of passing a formula that stalls
+        # canonical Varlociraptor parsing.
+        for depth in (1, 5, 10):
             nested = "normal:0.5 & " + "(" * depth + "normal:0.5" + ")" * depth
             doc = _event_doc(json.dumps(nested))
             started = time.monotonic()
             rs.validate_scenario_text(doc, "sampleA")
             elapsed = time.monotonic() - started
             assert elapsed < 1.0, (depth, elapsed)
-        over_deep = "normal:0.5 & " + "(" * 200 + "normal:0.5" + ")" * 200
-        started = time.monotonic()
+        for depth in (11, 12, 40, 200):
+            nested = "normal:0.5 & " + "(" * depth + "normal:0.5" + ")" * depth
+            started = time.monotonic()
+            try:
+                rs.validate_scenario_text(_event_doc(json.dumps(nested)), "sampleA")
+            except Exception as exc:
+                assert "maximum depth" in str(exc), (depth, str(exc))
+            else:
+                raise AssertionError(f"over-deep formula depth {depth} was accepted")
+            assert time.monotonic() - started < 1.0, depth
+        # Leading parenthesized operand and negation chains share the cap.
+        for depth, should_pass in ((10, True), (11, False)):
+            leading = "(" * depth + "sampleA:0.5" + ")" * depth + " & normal:0.0"
+            negated = "!" * depth + "sampleA:0.5"
+            for nested in (leading, negated):
+                try:
+                    rs.validate_scenario_text(_event_doc(json.dumps(nested)), "sampleA")
+                except Exception as exc:
+                    assert not should_pass, (depth, nested, str(exc))
+                    assert "maximum depth" in str(exc), str(exc)
+                else:
+                    assert should_pass, (depth, nested)
+
+        # R6-3: >4300-digit sex is a YAML string per serde_yaml fallback and
+        # accepted cleanly; huge explicit sample keys reject cleanly (port
+        # requires exactly sampleA+normal) with no int-limit traceback.
+        huge_digits = "1" * 5000
+        huge_sex = CUSTOM_SCENARIO.replace(
+            "    resolution: 0.01\n",
+            "    resolution: 0.01\n    sex: " + huge_digits + "\n",
+            1,
+        )
+        huge_sex_src = tmp / "huge-sex.yaml"
+        huge_sex_src.write_text(huge_sex)
+        huge_sex_out = tmp / "huge-sex.out.yaml"
+        rs.main([
+            "--group", "G", "--alias", "sampleA", "--purity", "0.5",
+            "--scenario-file", str(huge_sex_src), "--output", str(huge_sex_out),
+        ])
+        assert huge_sex_out.read_text() == huge_sex
+        huge_key = CUSTOM_SCENARIO.replace(
+            "  normal:\n    resolution: 0.1\n",
+            "  normal:\n    resolution: 0.1\n  ? " + huge_digits + "\n  : {}\n",
+            1,
+        )
+        huge_key_src = tmp / "huge-key.yaml"
+        huge_key_src.write_text(huge_key)
         try:
-            rs.validate_scenario_text(_event_doc(json.dumps(over_deep)), "sampleA")
-        except Exception as exc:
-            assert "maximum depth" in str(exc), str(exc)
+            rs.main([
+                "--group", "G", "--alias", "sampleA", "--purity", "0.5",
+                "--scenario-file", str(huge_key_src),
+                "--output", str(tmp / "huge-key.out.yaml"),
+            ])
+        except SystemExit as exc:
+            assert "sample keys" in str(exc), str(exc)
+            assert "Exceeds the limit" not in str(exc), str(exc)
         else:
-            raise AssertionError("over-deep parenthesized formula was accepted")
-        assert time.monotonic() - started < 1.0
+            raise AssertionError("huge explicit sample key was accepted")
 
         bad = tmp / "missing.yaml"
         try:
@@ -1337,6 +1527,10 @@ def check_guard_wiring():
     assert "Scalar forms follow serde_yaml 0.8.26" in readme
     assert "Explicit YAML scalar tags" in readme
     assert "Shared inline" in readme and "cyclic mappings" in readme
+    assert "maximum nesting depth of 10" in readme
+    assert "plain empty value" in readme
+    assert "0x+10" in readme and "u128/i128-only" in readme
+    assert "embedded spaces or comments" in readme
     assert "port constraint" in readme
     metadata = json.loads((ROOT / "metadata.json").read_text())
     assert metadata["installation"]["engine"].startswith("oxo-flow >= 0.17.0")

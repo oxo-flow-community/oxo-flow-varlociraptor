@@ -276,31 +276,38 @@ Useful per-sample branches:
   `formula.pest` grammar (including the literal `l2fc(` prefix, with no inline
   whitespace/comment before `(`), VAF universe strings/maps, inheritance
   variants, u32 ploidy values and duplicate keys. Formula parsing is linear in
-  input size and rejects nesting deeper than 128 with a clean error. Top-level
-  keys are limited to `expressions`, `events`, `samples` and `species`;
+  input size and enforces a conservative maximum nesting depth of 10
+  parenthesized/negated levels (upstream pest grows ~3^depth: debug probe
+  depth 12 ~4.7s and depth 13 ~13.8s, so deeper inputs fail closed quickly
+  before canonical parsing can stall). Top-level keys are limited to
+  `expressions`, `events`, `samples` and `species`;
   unknown fields, YAML merge keys (`<<`), UTF-8 BOMs and duplicate
   fields/keys are rejected because yaml-rust 0.4.5 / serde_yaml 0.8 do not
   skip BOMs or apply merge keys, deserialize into `deny_unknown_fields`
   structs, and reject duplicate struct fields. Explicit `null` is accepted for
   optional fields (`contamination`, `universe`, `ploidy`, `inheritance`,
-  `sex`, `species`, rates).
+  `sex`, `species`, rates); a plain empty value (`field:`) is also None,
+  while a quoted empty string stays a string and is type-checked normally.
   Scalar forms follow serde_yaml 0.8.26 rather than PyYAML's YAML 1.1
   coercions: plain lowercase `true`/`false` are the only booleans (quoted
   `"true"`, `True`, `yes`, `on`/`off` are rejected where a boolean is
   expected), numbers/ploidy reject quoted strings and YAML 1.1 spellings
-  (`02`, `1_0`) while accepting YAML 1.2 `0x`/`0o`/`0b` integers and
-  `.inf`/`.nan` floats, and `resolution` must parse as a Rust `f64` string
-  (so `" 0.01 "` and `"0_01e-1"` are rejected). Explicit YAML scalar tags
-  (`!!str`, `!!bool`, ...) are rejected fail-closed. Shared inline
+  (`02`, `1_0`) while accepting YAML 1.2 `0x`/`0o`/`0b` integers (including
+  Rust `from_str_radix` forms such as `0x+10`), rejecting u128/i128-only
+  integers in f64 fields, and accepting `.inf`/`.nan` floats; `resolution`
+  must parse as a Rust `f64` string (so `" 0.01 "` and `"0_01e-1"` are
+  rejected). Explicit YAML scalar tags (`!!str`, `!!bool`, ...) are rejected
+  fail-closed. Shared inline
   anchors/aliases, multi-line flow mappings, comments and document markers
   remain accepted; cyclic mappings, malformed YAML and complex non-scalar keys
   are rejected with clean validation errors. Deliberate fail-closed
-  restrictions beyond serde_yaml are documented here: sample/event keys must
-  resolve as strings, formula identifiers cannot contain embedded spaces,
-  inheritance payloads must be complete without extra fields or empty names
-  (sample-name fields must be string scalars), structs must use mapping form
-  (e.g. `species: []` is rejected), contamination `by` must be a non-empty
-  name and `fraction` finite in `[0, 1]`, and duplicate map keys are rejected.
+  restrictions beyond serde_yaml are documented here: sample/event/expression
+  keys and universe/ploidy contig/sex keys must resolve as strings, formula
+  identifiers cannot contain embedded spaces or comments, inheritance payloads
+  must be complete without extra fields or empty names (sample-name fields
+  must be string scalars), structs must use mapping form (e.g. `species: []`
+  is rejected), contamination `by` must be a non-empty name and `fraction`
+  finite in `[0, 1]`, and duplicate map keys are rejected.
   Sample and event keys must be YAML strings: sample keys must be exactly
   `sample_alias` and `normal` (quote numeric/keyword aliases such as `"123"`
   or `"true"`), and the six upstream default events (`somatic_tumor_low`,
