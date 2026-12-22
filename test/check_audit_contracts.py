@@ -570,8 +570,8 @@ def check(root):
     metadata = json.loads((root / "metadata.json").read_text())
     if "34-column" in metadata.get("description", ""):
         err("metadata.json description still says 34-column")
-    if metadata.get("rule_count") != 214:
-        err(f"metadata.json rule_count must be 214, got {metadata.get('rule_count')}")
+    if metadata.get("rule_count") != 215:
+        err(f"metadata.json rule_count must be 215, got {metadata.get('rule_count')}")
     for rule_name in (
         "merge_trimmed_fastqs_r1_trimmed", "mark_duplicates_star",
         "map_primers_paired", "recalibrate_base_qualities_primers",

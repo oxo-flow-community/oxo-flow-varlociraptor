@@ -33,6 +33,7 @@ name = "annotation"
 # annotations/vep/final_calls).
 [[rules]]
 name = "annotate_variants"
+depends_on = ["metadata::validate_metadata"]
 description = "Annotate final calls with VEP (--everything --check_existing --hgvsg, LoFtool + REVEL plugins)"
 input = [
     "results/calls/varlociraptor/{config.group_name}/{config.group_name}.variants.0.bcf",
@@ -76,6 +77,7 @@ conda = "envs/vep.yaml"
 # SnpSift annotate with known variants (resources/variation.vcf.gz).
 [[rules]]
 name = "annotate_vcfs"
+depends_on = ["metadata::validate_metadata"]
 description = "Annotate VEP-annotated calls with known variants (SnpSift annotate)"
 input = [
     "results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf",
@@ -102,6 +104,7 @@ conda = "envs/snpsift.yaml"
 # Index of the VEP-annotated calls, required by annotate_vcfs.
 [[rules]]
 name = "bcf_index_vep_annotated"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the VEP-annotated calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf"]
 output = ["results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf.csi"]
@@ -122,6 +125,7 @@ conda = "envs/bcftools.yaml"
 # kills filter_by_annotation and the whole downstream variants arm.
 [[rules]]
 name = "bcf_index_db_annotated"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the selected annotated callset (bcftools index; fallback for the population/burden-gated population::annotated_index)"
 when = "!(config.population_db_activate || config.mutational_burden_activate)"
 input = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf"]
@@ -138,6 +142,7 @@ conda = "envs/bcftools.yaml"
 # datasources = config annotations/dgidb/datasources = [DrugBank]).
 [[rules]]
 name = "annotate_dgidb"
+depends_on = ["metadata::validate_metadata"]
 description = "Annotate calls with Drug-Gene Interaction Database entries (rbt vcf-annotate-dgidb)"
 when = "config.dgidb_activate"
 input = ["results/calls/db_annotated/{config.group_name}/{config.group_name}.variants.0.bcf"]

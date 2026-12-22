@@ -56,6 +56,7 @@ name = "consensus"
 # outputs temp().
 [[rules]]
 name = "calc_consensus_reads"
+depends_on = ["metadata::validate_metadata"]
 description = "Collapse dedup reads to fragment-consensus reads (rbt collapse-reads-to-fragments)"
 when = "config.consensus_activate && !config.primers_activate"
 input = ["results/dedup/{config.sample_id}.bam"]
@@ -80,6 +81,7 @@ conda = "envs/rbt.yaml"
 # preserves that wiring when primers_activate and consensus_activate are both on.
 [[rules]]
 name = "calc_consensus_reads_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Collapse primer-trimmed reads to fragment-consensus reads (rbt collapse-reads-to-fragments)"
 when = "config.consensus_activate && config.primers_activate"
 input = ["results/trimmed/{config.sample_id}.trimmed.bam"]
@@ -102,6 +104,7 @@ conda = "envs/rbt.yaml"
 # {config.sample_id}\\tPL:{config.sample_platform}'"; sort=samtools coordinate).
 [[rules]]
 name = "map_consensus_reads_pe"
+depends_on = ["metadata::validate_metadata"]
 description = "Map consensus paired-end reads to the linear reference (bwa mem v2.3.2 wrapper)"
 when = "config.consensus_activate"
 input = [
@@ -133,6 +136,7 @@ conda = "envs/bwa.yaml"
 # ---- upstream rule: map_consensus_reads (read_type = se) --------------------
 [[rules]]
 name = "map_consensus_reads_se"
+depends_on = ["metadata::validate_metadata"]
 description = "Map consensus single-end reads to the linear reference (bwa mem v2.3.2 wrapper)"
 when = "config.consensus_activate"
 input = [
@@ -164,6 +168,7 @@ conda = "envs/bwa.yaml"
 # samtools merge v9.15.0 wrapper (8 threads).
 [[rules]]
 name = "merge_consensus_reads"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge mapped consensus reads with the skipped reads (samtools merge v9.15.0 wrapper)"
 when = "config.consensus_activate"
 input = [
@@ -188,6 +193,7 @@ conda = "envs/samtools.yaml"
 # samtools sort v9.15.0 wrapper (16 threads, 64000 MiB -> -m 3600M).
 [[rules]]
 name = "sort_consensus_reads"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the merged consensus BAM (samtools sort v9.15.0 wrapper)"
 when = "config.consensus_activate"
 input = ["results/consensus/{config.sample_id}.merged.bam"]
@@ -212,6 +218,7 @@ conda = "envs/samtools.yaml"
 # mapping.oxoflow does not cover this path.
 [[rules]]
 name = "bam_index_consensus"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the consensus BAM (samtools index v9.15.0 wrapper)"
 when = "config.consensus_activate"
 input = ["results/consensus/{config.sample_id}.bam"]
@@ -229,6 +236,7 @@ conda = "envs/samtools.yaml"
 # when gates are exclusive (see module header).
 [[rules]]
 name = "recalibrate_base_qualities_consensus"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the BQSR recalibration table from consensus reads (baserecalibratorspark v1.25.0 wrapper)"
 when = "config.datatype != \"rna\" && config.consensus_activate"
 input = [
@@ -262,6 +270,7 @@ conda = "envs/gatk.yaml"
 # ---- upstream rule: apply_bqsr (consensus input) ----------------------------
 [[rules]]
 name = "apply_bqsr_consensus"
+depends_on = ["metadata::validate_metadata"]
 description = "Apply BQSR to consensus reads with GATK ApplyBQSR (applybqsr v2.3.2 wrapper)"
 when = "config.datatype != \"rna\" && config.consensus_activate"
 input = [

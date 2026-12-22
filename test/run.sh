@@ -216,9 +216,9 @@ echo "==> UMI branch: dry-run with umi_read set"
 # Exclusive-gate sanity: setting umi_read must activate the annotate_umis flow
 # (bam_index_sorted -> umi_tools group -> mark_duplicates with --BARCODE_TAG BX)
 # instead of the plain dedup; the BQSR chain keeps the DNA path.
-sed -e 's/^umi_read = ""$/umi_read = "some-umi"/' \
+sed -e 's/^umi_read = ""$/umi_read = "fq1"/' \
     main.oxoflow > .umi-test-tmp.oxoflow
-grep -q '^umi_read = "some-umi"$' .umi-test-tmp.oxoflow
+grep -q '^umi_read = "fq1"$' .umi-test-tmp.oxoflow
 trap 'rm -f .umi-test-tmp.oxoflow' EXIT
 "$OXO" dry-run .umi-test-tmp.oxoflow --samples first:1 > /tmp/oxo-dryrun-umi-$$.txt 2>&1
 # Plan lines instantiate wildcards, so match rule-name prefixes and require
@@ -342,8 +342,8 @@ trap - EXIT
 echo "  fusion:: family + arriba preprocess/call twins + fusions table/report exports on"
 
 echo "==> fusions exports: default plan must keep the fusions exports gated off"
-# The three fusions-export rules gate on the group's `calling` metadata; the
-# default plan (calling = "variants") must not schedule any of them.
+# The three fusions-export rules gate on config.calling; the default plan
+# (calling = "variants") must not schedule any of them.
 for rule in "table::vembrane_table_fusions" "report::process_fusion_call_tables" "report::datavzrd_fusion_calls"; do
     if grep -qE "^  [0-9]+\. ${rule}[^ ]*  \[run" /tmp/oxo-dryrun-$$.txt; then
         echo "default plan: ${rule} unexpectedly scheduled"; exit 1
@@ -509,7 +509,7 @@ if grep -qE "^  [0-9]+\. maf::group_vcf_to_maf_variants" /tmp/oxo-dryrun-maf-fus
 fi
 rm -f .maf-fus-audit-tmp.oxoflow
 trap - EXIT
-echo "  MAF variants/fusions gated on calling metadata; MAX_AF retained"
+echo "  MAF variants/fusions gated on config.calling; MAX_AF retained"
 
 # population / plugins / benchmarking / bwa / burden / signatures
 for spec in \
@@ -603,10 +603,10 @@ rm -f .target-regions-audit-tmp1.bed .target-regions-audit-tmp2.bed .tr-audit-tm
 trap - EXIT
 echo "  target_regions list merges both BEDs; target twins filter regions/candidates; no-target twins off"
 
-echo "==> default plan stays at 88 rules after branch target additions"
-grep -qE 'Summary: 88 rules' /tmp/oxo-dryrun-$$.txt \
-    || { echo "default plan count changed from 88 rules"; exit 1; }
-echo "  default plan 88 rules"
+echo "==> default plan stays at 89 rules after branch target additions"
+grep -qE 'Summary: 89 rules' /tmp/oxo-dryrun-$$.txt \
+    || { echo "default plan count changed from 89 rules"; exit 1; }
+echo "  default plan 89 rules"
 
 echo "==> clean-tree dry-run reproducibility (engine 0.35/0.38 JSON plan)"
 # No rule may be reported as skipped for missing optional inputs on a clean
@@ -614,7 +614,7 @@ echo "==> clean-tree dry-run reproducibility (engine 0.35/0.38 JSON plan)"
 # resources. The four former optional="any" rules must be runnable.
 # Engine 0.35's JSON plan omits the top-level `runnable`/`optional_skipped`
 # keys (0.38 adds them); assert those keys when present and independently
-# require empty missing_inputs, no optional-skip reasons and 88/88 `run`.
+# require empty missing_inputs, no optional-skip reasons and 89/89 `run`.
 "$OXO" dry-run main.oxoflow --samples first:1 --json > /tmp/oxo-dryrun-json-$$.json 2>/dev/null
 python3 - /tmp/oxo-dryrun-json-$$.json <<'PY'
 import json, sys
@@ -646,10 +646,10 @@ names = {p["name"] for p in plan["plan"]}
 missing = sorted(must_run - names)
 if missing:
     sys.exit(f"clean-tree plan: formerly optional rules not scheduled {missing}")
-if len(plan["plan"]) != 88:
-    sys.exit(f"clean-tree plan: expected 88 rules, got {len(plan['plan'])}")
+if len(plan["plan"]) != 89:
+    sys.exit(f"clean-tree plan: expected 89 rules, got {len(plan['plan'])}")
 PY
-echo "  clean-tree plan: 88/88 run, no optional/missing skips, runnable"
+echo "  clean-tree plan: 89/89 run, no optional/missing skips, runnable"
 
 echo "==> static contracts and executed tests"
 python3 -I test/check_audit_contracts.py
@@ -659,6 +659,9 @@ python3 -I test/test_population_annotation.py
 
 echo "==> sample/group parameterization"
 OXO="$OXO" python3 -I test/test_sample_parameterization.py
+
+echo "==> engine scenario invalidation and fail-closed metadata"
+OXO="$OXO" python3 -I test/test_engine_guards.py
 
 echo "==> docs/config drift guards"
 # Sample metadata keys drive every path: documented in README/config, with a

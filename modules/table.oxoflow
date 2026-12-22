@@ -37,6 +37,7 @@ name = "table"
 # ---- upstream rule: vembrane_table ------------------------------------------
 [[rules]]
 name = "vembrane_table"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the variants table with vembrane (vembrane table --output-fmt parquet)"
 input = [
     "results/final-calls/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.normal-probs.bcf",
@@ -62,6 +63,7 @@ conda = "envs/vembrane.yaml"
 # labels and FORMAT sample keys use config.sample_alias (default "tumor").
 [[rules]]
 name = "vembrane_table_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the fusions table with vembrane (vembrane table --output-fmt parquet)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [

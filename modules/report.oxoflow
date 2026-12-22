@@ -60,6 +60,7 @@ name = "report"
 # --population-db so the script annotates the upstream `population` column).
 [[rules]]
 name = "process_call_tables"
+depends_on = ["metadata::validate_metadata"]
 description = "Postprocess the variants table (scripts/process-call-tables.py)"
 when = "!config.population_db_activate"
 input = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.parquet"]
@@ -79,6 +80,7 @@ conda = "envs/pystats.yaml"
 # population::bcf_index_cleaned_db, so the rule waits for both.
 [[rules]]
 name = "process_call_tables_population"
+depends_on = ["metadata::validate_metadata"]
 description = "Postprocess the variants table with population-db AF annotation (scripts/process-call-tables.py --population-db)"
 when = "config.population_db_activate"
 input = [
@@ -107,6 +109,7 @@ conda = "envs/pystats.yaml"
 # lookup default is 1).
 [[rules]]
 name = "prepare_oncoprint"
+depends_on = ["metadata::validate_metadata"]
 description = "Prepare gene and variant oncoprint tables and the shared color domains (scripts/oncoprint.py)"
 input = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.postprocessed.fdr-controlled.parquet"]
 output = [
@@ -141,6 +144,7 @@ conda = "envs/pystats.yaml"
 # bedtools intersect v2.6.0 wrapper (-wa); temporary file as upstream.
 [[rules]]
 name = "bedtools_merge"
+depends_on = ["metadata::validate_metadata"]
 description = "Intersect sample regions with covered regions (bedtools intersect v2.6.0 wrapper)"
 input = [
     "results/regions/{config.group_name}/{config.sample_id}.regions.bed.gz",
@@ -160,6 +164,7 @@ conda = "envs/bedtools.yaml"
 # ---- upstream rule: coverage_table ------------------------------------------
 [[rules]]
 name = "coverage_table"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the per-gene coverage table (scripts/coverage_table.py, min cov 5)"
 input = ["results/coverage/{config.group_name}/{config.sample_id}.regions.filtered.bed"]
 output = ["results/coverage/{config.group_name}.csv"]
@@ -176,6 +181,7 @@ conda = "envs/pystats.yaml"
 # datavzrd v9.18.1 wrapper. Default target (upstream rule all).
 [[rules]]
 name = "datavzrd_variants_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the interactive variant call report (datavzrd v9.18.1 wrapper)"
 input = [
     "results/tables/{config.group_name}/{config.group_name}.some_id.variants.postprocessed.fdr-controlled.parquet",
@@ -207,6 +213,7 @@ conda = "envs/datavzrd.yaml"
 
 [[rules]]
 name = "datavzrd_coverage"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the per-gene coverage report (datavzrd v9.18.1 wrapper)"
 input = [
     "results/coverage/{config.group_name}.csv",
@@ -237,6 +244,7 @@ conda = "envs/datavzrd.yaml"
 # sample per group). Gated like the filtering fusions chain.
 [[rules]]
 name = "process_fusion_call_tables"
+depends_on = ["metadata::validate_metadata"]
 description = "Join fusions table partners with arriba annotations (scripts/create_fusions_table_per_group.py)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
@@ -259,6 +267,7 @@ conda = "envs/pystats.yaml"
 # calls fusions). Gated like the filtering fusions chain.
 [[rules]]
 name = "datavzrd_fusion_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the interactive fusion call report (datavzrd v9.18.1 wrapper)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [

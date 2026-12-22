@@ -51,6 +51,7 @@ name = "fusion"
 # STAR 2.7.11b genomeGenerate; directory output -> marker file.
 [[rules]]
 name = "star_index"
+depends_on = ["metadata::validate_metadata"]
 description = "Generate the STAR genome index (STAR 2.7.11b genomeGenerate wrapper)"
 when = "config.datatype == \"rna\" || config.fusion_activate"
 input = [
@@ -85,6 +86,7 @@ conda = "envs/star.yaml"
 # to stdout, ReadsPerGene is copied out of the tmpdir.
 [[rules]]
 name = "star_align"
+depends_on = ["metadata::validate_metadata"]
 description = "Align reads with STAR for RNA/fusion detection (STAR 2.7.11b align wrapper)"
 when = "config.datatype == \"rna\" || config.fusion_activate"
 input = [
@@ -106,7 +108,7 @@ STAR --runThreadN 12 \
   --readFilesIn results/merged/{config.sample_id}_R1.fastq.gz results/merged/{config.sample_id}_R2.fastq.gz \
   --readFilesCommand gunzip -c \
   --quantMode GeneCounts --sjdbGTFfile resources/annotation.gtf \
-  --outSAMattrRGline ID:{config.sample_id} SM:{config.sample_id} PL:{config.sample_platform} \
+  --outSAMattrRGline ID:"{config.sample_id}" SM:"{config.sample_id}" PL:"{config.sample_platform}" \
   --outSAMtype BAM SortedByCoordinate --chimSegmentMin 10 --chimOutType WithinBAM SoftClip \
   --chimJunctionOverhangMin 10 --chimScoreMin 1 --chimScoreDropMax 30 --chimScoreJunctionNonGTAG 0 \
   --chimScoreSeparation 1 --alignSJstitchMismatchNmax 5 -1 5 5 --chimSegmentReadGapMax 3 \
@@ -129,6 +131,7 @@ conda = "envs/star.yaml"
 # known_fusions, and the workflow's extra.
 [[rules]]
 name = "arriba"
+depends_on = ["metadata::validate_metadata"]
 description = "Call fusion candidates with Arriba (arriba v7.3.0 wrapper)"
 when = "config.fusion_activate"
 input = [
@@ -168,6 +171,7 @@ conda = "envs/arriba.yaml"
 # ---- upstream rule: annotate_exons ------------------------------------------
 [[rules]]
 name = "annotate_exons"
+depends_on = ["metadata::validate_metadata"]
 description = "Annotate exon numbers in the fusion table (annotate_exon_numbers.sh)"
 when = "config.fusion_activate"
 input = [
@@ -184,6 +188,7 @@ conda = "envs/arriba.yaml"
 # ---- upstream rule: convert_fusions -----------------------------------------
 [[rules]]
 name = "convert_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the annotated fusion table to a VCF (convert_fusions_to_vcf.sh)"
 when = "config.fusion_activate"
 input = [
@@ -202,6 +207,7 @@ conda = "envs/arriba.yaml"
 # bcftools sort v1.21.0 wrapper (mem_mb 8000 -> -m 8000M).
 [[rules]]
 name = "sort_arriba_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Sort the fusion candidate VCF (bcftools sort v1.21.0 wrapper)"
 when = "config.fusion_activate"
 input = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.vcf"]
@@ -224,6 +230,7 @@ conda = "envs/bcftools.yaml"
 # invisible in dry-run).
 [[rules]]
 name = "bcf_index_arriba_candidates"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted fusion candidates (bcftools index)"
 when = "config.fusion_activate"
 input = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf"]
@@ -238,6 +245,7 @@ conda = "envs/bcftools.yaml"
 # bcftools concat v1.21.0 wrapper with extra "-d exact -a".
 [[rules]]
 name = "bcftools_concat_candidates"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the group's fusion candidates (bcftools concat v1.21.0 wrapper, -d exact -a)"
 when = "config.fusion_activate"
 input = [

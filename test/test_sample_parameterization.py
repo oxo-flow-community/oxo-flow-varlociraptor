@@ -7,10 +7,18 @@ scenario and report entry:
   * a full override (new sample_id/group_name/alias/platform/purity plus all
     gated branches) moves every command away from the default literals;
   * render_scenario.py renders the default scenario byte-identically, honours
-    sample_alias/sample_purity, copies a custom scenario_file, and rejects an
-    invalid purity;
-  * report_variables.py substitutes the datavzrd metadata tokens and fails
-    closed on missing metadata/unresolved placeholders;
+    sample_alias/sample_purity, validates and copies a custom scenario_file,
+    and rejects invalid purity, unsafe identifiers, wrong sample keys or
+    missing default events;
+  * report_variables.py substitutes the datavzrd metadata tokens, reproduces
+    the prior baseline variables documents (including the fusions report when
+    rendered under its gating calling value), and fails closed on missing
+    metadata, invalid metadata, unknown __...__ placeholders and out-of-range
+    purity;
+  * population_db_alias follows sample_alias by default so a custom alias
+    selects the same sample from the final-calls VCF;
+  * metadata::validate_metadata envvars cover all metadata keys and every
+    other rule depends on it; metadata values in commands are quoted;
   * module files contain no hard-coded default sample id.
 
 Usage: OXO=/path/to/oxo-flow python3 -I test/test_sample_parameterization.py
@@ -80,7 +88,7 @@ def check_default_output(out):
         "--alias \"tumor\"",
         "--purity \"1.0\"",
         "ID:SRR702070\\tSM:SRR702070\\tPL:ILLUMINA",
-        "--obs tumor=results/observations/freebayes/SRR702070_group/SRR702070.0.bcf",
+        "--obs \"tumor=results/observations/freebayes/SRR702070_group/SRR702070.0.bcf\"",
         "--filename SRR702070_group",
         "--sample-id \"SRR702070\"",
         "--group-name \"SRR702070_group\"",
@@ -110,7 +118,7 @@ def check_override_output():
             "sample_alias=sampleA",
             "sample_platform=DNBSEQ",
             "sample_purity=0.8",
-            "umi_read=BX",
+            "umi_read=fq1",
             "calling=fusions",
             "fusion_activate=true",
             "maf_activate=true",
@@ -144,15 +152,15 @@ def check_override_output():
         "ID:NA12878\\tSM:NA12878\\tPL:DNBSEQ",
         "results/mapped/star/NA12878.bam",
         "results/arriba/NA12878.fusions.annotated.tsv",
-        "--obs sampleA=results/observations/arriba/NA12878_group/NA12878.0.bcf",
+        "--obs \"sampleA=results/observations/arriba/NA12878_group/NA12878.0.bcf\"",
         "results/observations/freebayes/NA12878_group/NA12878.0.bcf",
         "results/observations/delly/NA12878_group/NA12878.0.bcf",
         "results/tables/NA12878_group/NA12878_group.some_id.variants.postprocessed.fdr-controlled.parquet",
         "results/tables/NA12878_group/NA12878_group.some_id.fusions.joined.fdr-controlled.parquet",
         "sampleA: allele frequency",
         "FORMAT['AF']['sampleA']",
-        "--vcf-tumor-id sampleA",
-        "--tumor-id NA12878_group_sampleA",
+        "--vcf-tumor-id \"sampleA\"",
+        "--tumor-id \"NA12878_group_sampleA\"",
         "--filename NA12878_group",
         "results/coverage/NA12878_group.csv",
         "results/qc/multiqc/NA12878_group.html",
@@ -166,12 +174,20 @@ def check_override_output():
         "results/datavzrd-report/all.some_id.variants.fdr-controlled/index.html",
         "results/datavzrd-report/NA12878_group.coverage/index.html",
         "--output results/datavzrd-report/all.some_id.fusions.fdr-controlled",
-        '["NA12878", "sampleA", "NA12878_group", "DNBSEQ", 0.8, "", "BX", "", "dna", "fusions"]',
+        '--samples "$(python scripts/validate_metadata.py --sample-sheet-json)"',
         "--sample-id \"NA12878\" --group-name \"NA12878_group\" --sample-alias \"sampleA\" "
-        "--sample-platform \"DNBSEQ\" --sample-purity \"0.8\" --umi-read \"BX\" "
+        "--sample-platform \"DNBSEQ\" --sample-purity \"0.8\" --umi-read \"fq1\" "
         "--datatype \"dna\" --calling \"fusions\"",
+        # population_db_alias defaults to empty and follows sample_alias:
+        # the population filter selects the same sample as the final calls.
+        'pop_db_alias=""',
+        '[ -n "$pop_db_alias" ] || pop_db_alias="sampleA"',
+        'bcftools view --samples "$pop_db_alias"',
+        'bcftools reheader -s <(echo "NA12878_group")',
     ):
         assert needle in out, f"override dry-run missing {needle!r}"
+    assert "--samples tumor" not in out, "override dry-run still selects the default population alias"
+    assert "results/metadata-validation.json" in out, "validator rule missing from override plan"
 
     with tempfile.TemporaryDirectory(prefix="sample-param-bwa-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
@@ -204,6 +220,26 @@ def load_script(name, filename):
     return module
 
 
+CUSTOM_SCENARIO = """# custom scenario
+samples:
+  sampleA:
+    resolution: 0.01
+    universe: "[0.0,1.0]"
+    contamination:
+      by: normal
+      fraction: 0.5
+  normal:
+    resolution: 0.1
+events:
+  somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"
+  somatic_tumor_medium: "sampleA:[0.1,0.3[ & normal:0.0"
+  somatic_tumor_high: "sampleA:[0.3,1.0] & normal:0.0"
+  somatic_normal: "normal:]0.0,0.5["
+  germline_hom: "normal:1.0"
+  germline_het: "normal:0.5"
+"""
+
+
 def check_render_scenario():
     rs = load_script("render_scenario", "render_scenario.py")
     default_text = rs.render(
@@ -211,6 +247,7 @@ def check_render_scenario():
     )
     reference = (ROOT / "resources" / "scenarios" / "SRR702070_group.yaml").read_text()
     assert default_text == reference, "default scenario output changed from the reference file"
+    rs.validate_scenario_text(default_text, DEFAULTS["sample_alias"])
 
     override = rs.render("NA12878_group", "sampleA", 0.8)
     for needle in (
@@ -220,17 +257,26 @@ def check_render_scenario():
         "sample purity 0.8 -> contamination fraction 0.2",
     ):
         assert needle in override, f"override scenario missing {needle!r}"
-    try:
-        rs.render("G", "tumor", 1.5)
-    except SystemExit:
-        pass
-    else:
-        raise AssertionError("invalid purity was not rejected")
+    rs.validate_scenario_text(override, "sampleA")
+    for bad_purity in (1.5, 2.0, -0.1, "nan", "inf"):
+        try:
+            rs.render("G", "tumor", bad_purity)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"invalid purity {bad_purity!r} was not rejected")
+    for bad_alias in ("a'b", 'a"b', "a b", "", "a:b", "normal"):
+        try:
+            rs.render("G", bad_alias, 0.5)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"invalid alias {bad_alias!r} was not rejected")
 
     with tempfile.TemporaryDirectory(prefix="render-scenario-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
         custom = tmp / "custom.yaml"
-        custom.write_text("samples: {sampleA: {}}\n")
+        custom.write_text(CUSTOM_SCENARIO)
         out = tmp / "out.yaml"
         rs.main(
             [
@@ -239,6 +285,56 @@ def check_render_scenario():
             ]
         )
         assert out.read_text() == custom.read_text(), "custom scenario_file was not copied verbatim"
+        assert CUSTOM_SCENARIO in out.read_text()
+
+        # Purity is validated even when a custom scenario is supplied.
+        try:
+            rs.main(
+                [
+                    "--group", "G", "--alias", "sampleA", "--purity", "2.0",
+                    "--scenario-file", str(custom), "--output", str(tmp / "bad-purity.yaml"),
+                ]
+            )
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("custom scenario path bypassed purity validation")
+
+        wrong_key = tmp / "wrong-key.yaml"
+        wrong_key.write_text(CUSTOM_SCENARIO.replace("  sampleA:\n", "  wrongAlias:\n", 1))
+        missing_event = tmp / "missing-event.yaml"
+        missing_event.write_text(CUSTOM_SCENARIO.replace(
+            '  germline_het: "normal:0.5"\n', "", 1
+        ))
+        flow_valid = tmp / "flow.yaml"
+        flow_valid.write_text(
+            "---\n"
+            "samples: {sampleA: {}, normal: {}}\n"
+            "events: {somatic_tumor_low: 'a', somatic_tumor_medium: 'b', "
+            "somatic_tumor_high: 'c', somatic_normal: 'd', germline_hom: 'e', "
+            "germline_het: 'f'}\n"
+        )
+        rs.main(
+            [
+                "--group", "G", "--alias", "sampleA", "--purity", "0.5",
+                "--scenario-file", str(flow_valid), "--output", str(tmp / "flow-out.yaml"),
+            ]
+        )
+        for bad_doc, expected in (
+            (wrong_key, "sample keys"),
+            (missing_event, "germline_het"),
+        ):
+            try:
+                rs.main(
+                    [
+                        "--group", "G", "--alias", "sampleA", "--purity", "0.5",
+                        "--scenario-file", str(bad_doc), "--output", str(tmp / "bad-out.yaml"),
+                    ]
+                )
+            except SystemExit as exc:
+                assert expected in str(exc), (expected, str(exc))
+            else:
+                raise AssertionError(f"invalid custom scenario was not rejected ({expected})")
         bad = tmp / "missing.yaml"
         try:
             rs.main(
@@ -251,7 +347,7 @@ def check_render_scenario():
             pass
         else:
             raise AssertionError("missing scenario_file was not rejected")
-    print("  render_scenario: default byte-identical, alias/purity override, custom copy, validation")
+    print("  render_scenario: default byte-identical, alias/purity override, custom validation, copy")
 
 
 def check_render_scenario_rule_shell():
@@ -261,7 +357,8 @@ def check_render_scenario_rule_shell():
         print("  render_scenario rule shell: skipped (tomllib unavailable)")
         return
     data = tomllib.loads((ROOT / "modules" / "calling.oxoflow").read_text())
-    rule = next(r for r in data["rules"] if r["name"] == "render_scenario")
+    rules = {r["name"]: r for r in data["rules"]}
+    rule = rules["render_scenario"]
     shell = rule["shell"]
     with tempfile.TemporaryDirectory(prefix="render-rule-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
@@ -283,54 +380,381 @@ def check_render_scenario_rule_shell():
         text = out.read_text()
         assert "  sampleA:\n" in text and "fraction: 0.2" in text
         assert "--group" not in text and "{config." not in text
-    print("  render_scenario rule shell: executed with override metadata")
+
+        # The same rule validates + copies a configured custom scenario.
+        custom = tmp / "custom.yaml"
+        custom.write_text(CUSTOM_SCENARIO)
+        out2 = tmp / "results" / "scenarios" / "NA12878_group.yaml"
+        out2.unlink()
+        script2 = tmp / "run_custom.sh"
+        script2.write_text(
+            "set -euo pipefail\n"
+            + shell.replace("{config.group_name}", "NA12878_group")
+            .replace("{config.sample_alias}", "sampleA")
+            .replace("{config.sample_purity}", "0.5")
+            .replace("{config.scenario_file}", str(custom))
+            .replace("{output}", str(out2))
+            .replace("{log}", str(log))
+        )
+        proc = run(["bash", str(script2)], cwd=tmp)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert out2.read_text() == custom.read_text()
+    print("  render_scenario rule shells: default render and custom validate/copy executed")
+
+
+def _assert_same(actual, expected, label):
+    if actual != expected:
+        raise AssertionError(f"{label} differs from the prior baseline:\n{actual}\n!=\n{expected}")
 
 
 def check_report_variables():
     rv = load_script("report_variables", "report_variables.py")
-    for rel in (
-        "variant-calls.variables.json",
-        "gene-coverage.variables.json",
-        "fusion-calls.variables.json",
+
+    base_variant = {
+        "params": {
+            "groups": ["SRR702070_group"],
+            "build": "GRCh38",
+            "genebe_genome_build": "hg38",
+            "event_desc": "Some description.",
+            "samples": {
+                "columns": ["sample_name", "alias", "group", "platform", "purity", "panel", "umi_read", "umi_len", "datatype", "calling"],
+                "data": [["SRR702070", "tumor", "SRR702070_group", "ILLUMINA", 1.0, "", "", "", "dna", "variants"]],
+            },
+            "group_annotations": {
+                "columns": ["group"],
+                "data": [["SRR702070_group"]],
+                "index": ["group"],
+            },
+            "labels": {"columns": [], "data": []},
+            "variant_oncoprints": [],
+        },
+        "wildcards": {"event": "some_id", "batch": "all"},
+        "input": {
+            "calls": ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"],
+            "linkouts": "resources/datavzrd/linkouts.js",
+            "gene_oncoprint": [],
+            "variant_oncoprints": [],
+            "oncoprint_sorted_datasets": "results/tables/oncoprints/all.some_id/label_sortings/",
+            "color_domains": "results/tables/oncoprints/all.some_id/color-domains.json",
+        },
+    }
+    base_coverage = {
+        "params": {"samples": ["SRR702070"]},
+        "wildcards": {"group": "SRR702070_group"},
+        "input": {"csv": "results/coverage/SRR702070_group.csv"},
+    }
+    base_fusion = {
+        "params": {
+            "groups": ["SRR702070_group"],
+            "species": "homo_sapiens",
+            "samples": {
+                "columns": ["sample_name", "alias", "group", "platform", "purity", "panel", "umi_read", "umi_len", "datatype", "calling"],
+                "data": [["SRR702070", "tumor", "SRR702070_group", "ILLUMINA", 1.0, "", "", "", "dna", "fusions"]],
+            },
+            "group_annotations": {
+                "columns": ["group"],
+                "data": [["SRR702070_group"]],
+                "index": ["group"],
+            },
+            "labels": {"columns": [], "data": []},
+        },
+        "wildcards": {"event": "some_id", "batch": "all"},
+        "input": {
+            "fusion_calls": ["results/tables/SRR702070_group/SRR702070_group.some_id.fusions.joined.fdr-controlled.parquet"]
+        },
+    }
+
+    variant_doc = json.loads((ROOT / "resources" / "datavzrd" / "variant-calls.variables.json").read_text())
+    coverage_doc = json.loads((ROOT / "resources" / "datavzrd" / "gene-coverage.variables.json").read_text())
+    fusion_doc = json.loads((ROOT / "resources" / "datavzrd" / "fusion-calls.variables.json").read_text())
+    _assert_same(rv.render_variables_document(variant_doc, DEFAULTS), base_variant, "variant-calls default render")
+    _assert_same(rv.render_variables_document(coverage_doc, DEFAULTS), base_coverage, "gene-coverage default render")
+    # The fusion report is gated on calling containing fusions; rendered with
+    # that runtime value it matches the prior baseline exactly. Rendering it
+    # with workflow-default calling=variants is not a runtime fusion render.
+    _assert_same(
+        rv.render_variables_document(fusion_doc, dict(DEFAULTS, calling="fusions")),
+        base_fusion,
+        "fusion-calls render with calling=fusions",
+    )
+    default_fusion_row = rv.render_variables_document(fusion_doc, DEFAULTS)["params"]["samples"]["data"][0]
+    assert default_fusion_row[-1] == "variants", default_fusion_row
+    combined_row = rv.render_variables_document(
+        fusion_doc, dict(DEFAULTS, calling="variants,fusions")
+    )["params"]["samples"]["data"][0]
+    assert combined_row[-1] == "variants,fusions", combined_row
+
+    override_meta = dict(
+        DEFAULTS,
+        sample_id="NA12878",
+        group_name="NA12878_group",
+        sample_alias="sampleA",
+        sample_platform="DNBSEQ",
+        sample_purity=0.8,
+        umi_read="fq1",
+        calling="fusions",
+    )
+    for label, doc in (
+        ("variant", variant_doc),
+        ("coverage", coverage_doc),
+        ("fusion", fusion_doc),
     ):
-        doc = json.loads((ROOT / "resources" / "datavzrd" / rel).read_text())
-        rendered = rv.render_variables_document(doc, DEFAULTS)
+        rendered = rv.render_variables_document(doc, override_meta)
         text = json.dumps(rendered)
-        assert "__" not in text, f"{rel}: unresolved token in default render"
-        default_sample = {
-            "variant-calls.variables.json": "results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet",
-            "fusion-calls.variables.json": "results/tables/SRR702070_group/SRR702070_group.some_id.fusions.joined.fdr-controlled.parquet",
-            "gene-coverage.variables.json": "results/coverage/SRR702070_group.csv",
-        }[rel]
-        assert default_sample in text, f"{rel}: default path missing"
-        override_meta = dict(
-            DEFAULTS,
-            sample_id="NA12878",
-            group_name="NA12878_group",
-            sample_alias="sampleA",
-            sample_platform="DNBSEQ",
-            sample_purity=0.8,
-            umi_read="BX",
-            calling="fusions",
-        )
-        overridden = json.dumps(rv.render_variables_document(doc, override_meta))
-        assert "SRR702070" not in overridden, f"{rel}: default id remains after override"
-        assert "NA12878_group" in overridden
-        if rel != "gene-coverage.variables.json":
-            assert "sampleA" in overridden
-            row = json.loads(overridden)["params"]["samples"]["data"][0]
+        assert "__" not in text, f"{label}: unresolved token after override"
+        assert "SRR702070" not in text, f"{label}: default id remains after override"
+        assert "NA12878_group" in text
+        if label != "coverage":
+            assert "sampleA" in text
+            row = rendered["params"]["samples"]["data"][0]
             assert row[:5] == ["NA12878", "sampleA", "NA12878_group", "DNBSEQ", 0.8], row
-            assert row[6:] == ["BX", "", "dna", "fusions"], row
-    doc = json.loads((ROOT / "resources" / "datavzrd" / "variant-calls.variables.json").read_text())
+            assert row[6:] == ["fq1", "", "dna", "fusions"], row
+
     incomplete = dict(DEFAULTS)
     incomplete.pop("group_name")
     try:
-        rv.render_variables_document(doc, incomplete)
+        rv.render_variables_document(variant_doc, incomplete)
     except ValueError as exc:
         assert "group_name" in str(exc)
     else:
         raise AssertionError("missing metadata key was not rejected")
-    print("  report_variables: default/override substitution and fail-closed metadata check")
+
+    try:
+        rv.render_variables_document({"b": "literal __BOGUS__"}, DEFAULTS)
+    except ValueError as exc:
+        assert "__BOGUS__" in str(exc)
+    else:
+        raise AssertionError("unknown __...__ placeholder was not rejected")
+    for bad_purity in (2.5, -1, "nan", "inf"):
+        try:
+            rv.render_variables_document(
+                {"p": "__SAMPLE_PURITY__"}, dict(DEFAULTS, sample_purity=bad_purity)
+            )
+        except ValueError as exc:
+            assert "sample_purity" in str(exc)
+        else:
+            raise AssertionError(f"out-of-range purity {bad_purity!r} was accepted")
+    for bad_value in (
+        dict(DEFAULTS, sample_alias="a'b"),
+        dict(DEFAULTS, sample_alias="a b"),
+        dict(DEFAULTS, umi_read="BX"),
+        dict(DEFAULTS, datatype="DNA"),
+        dict(DEFAULTS, calling="fusions,variants"),
+    ):
+        try:
+            rv.render_variables_document(variant_doc, bad_value)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid metadata accepted by report_variables: {bad_value}")
+    assert rv.unresolved_placeholders({"a": "__SAMPLE_ID__", "b": ["x__BOGUS__y"]}) == [
+        "__BOGUS__", "__SAMPLE_ID__"
+    ]
+    # Direct datavzrd invocation with the shipped templates and no metadata
+    # flags must fail closed instead of emitting __SAMPLE_ID__ strings.
+    for doc in (variant_doc, coverage_doc, fusion_doc):
+        try:
+            rv.prepare_variables_document(doc)
+        except ValueError as exc:
+            assert "--sample-id" in str(exc) and "__SAMPLE_ID__" in str(exc)
+        else:
+            raise AssertionError("tokenized variables document passed without metadata")
+        assert rv.prepare_variables_document(doc, DEFAULTS) == rv.render_variables_document(doc, DEFAULTS)
+    try:
+        rv.prepare_variables_document(variant_doc, {"sample_id": "SRR702070"})
+    except ValueError as exc:
+        assert "missing required key" in str(exc)
+    else:
+        raise AssertionError("partial metadata flags were accepted")
+    concrete = {"params": {"samples": ["SRR702070"]}}
+    assert rv.prepare_variables_document(concrete) is concrete
+    datavzrd_text = (ROOT / "scripts" / "datavzrd.py").read_text()
+    for token in (
+        "--sample-id", "--group-name", "--sample-alias", "--sample-platform",
+        "--sample-purity", "--umi-read", "--datatype", "--calling",
+        "prepare_variables_document", "Any unresolved `__...__` placeholder fails closed",
+    ):
+        assert token in datavzrd_text, f"datavzrd.py missing {token!r}"
+    print("  report_variables: baselines match prior files; override; placeholder/purity/metadata fail-closed; direct datavzrd tokens rejected")
+
+
+def check_metadata_validation():
+    vm = load_script("validate_metadata", "validate_metadata.py")
+    base = {
+        "sample_id": "SRR702070",
+        "group_name": "SRR702070_group",
+        "sample_alias": "tumor",
+        "sample_platform": "ILLUMINA",
+        "sample_purity": 1.0,
+        "umi_read": "",
+        "datatype": "dna",
+        "calling": "variants",
+        "population_db_alias": "",
+    }
+    normalized = vm.validate_metadata(base)
+    assert normalized["population_db_alias"] == "tumor"
+    override = dict(
+        base,
+        sample_id="NA12878",
+        group_name="NA12878_group",
+        sample_alias="sampleA",
+        sample_platform="DNBSEQ",
+        sample_purity="0.8",
+        umi_read="fq1",
+        calling="variants,fusions",
+        population_db_alias="sampleA",
+    )
+    normalized = vm.validate_metadata(override)
+    assert normalized["sample_purity"] == 0.8
+    assert normalized["population_db_alias"] == "sampleA"
+    assert vm.validate_metadata(dict(base, population_db_alias="tumor"))["population_db_alias"] == "tumor"
+    for umi in ("", "fq1", "fq2", "both"):
+        assert vm.validate_metadata(dict(base, umi_read=umi))["umi_read"] == umi
+
+    bad_cases = [
+        ({"sample_id": "a b"}, "sample_id"),
+        ({"sample_id": "a'b"}, "sample_id"),
+        ({"sample_id": 'a"b'}, "sample_id"),
+        ({"sample_id": ""}, "sample_id"),
+        ({"sample_id": "a:b"}, "sample_id"),
+        ({"group_name": "g/1"}, "group_name"),
+        ({"sample_alias": "a'b"}, "sample_alias"),
+        ({"sample_platform": "a b"}, "sample_platform"),
+        ({"sample_alias": "normal"}, "sample_alias"),
+        ({"sample_purity": 2.0}, "sample_purity"),
+        ({"sample_purity": -0.1}, "sample_purity"),
+        ({"sample_purity": "nan"}, "sample_purity"),
+        ({"sample_purity": "inf"}, "sample_purity"),
+        ({"sample_purity": "abc"}, "sample_purity"),
+        ({"umi_read": "BX"}, "umi_read"),
+        ({"umi_read": "some-umi"}, "umi_read"),
+        ({"datatype": "DNA"}, "datatype"),
+        ({"calling": "fusions,variants"}, "calling"),
+        ({"calling": "all"}, "calling"),
+        ({"sample_alias": "sampleA", "population_db_alias": "tumor"}, "population_db_alias"),
+    ]
+    for patch, field in bad_cases:
+        try:
+            vm.validate_metadata(dict(base, **patch))
+        except vm.MetadataError as exc:
+            assert field in str(exc), (field, str(exc))
+        else:
+            raise AssertionError(f"invalid metadata accepted: {patch}")
+
+    env_vars = dict(
+        OXO_SAMPLE_ID="NA12878",
+        OXO_GROUP_NAME="NA12878_group",
+        OXO_SAMPLE_ALIAS="sampleA",
+        OXO_SAMPLE_PLATFORM="DNBSEQ",
+        OXO_SAMPLE_PURITY="0.8",
+        OXO_UMI_READ="fq1",
+        OXO_DATATYPE="dna",
+        OXO_CALLING="fusions",
+        OXO_POPULATION_DB_ALIAS="",
+    )
+    env = dict(os.environ, **env_vars)
+    proc = run(
+        [sys.executable, "-I", str(ROOT / "scripts" / "validate_metadata.py"), "--sample-sheet-json"],
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stderr
+    sheet = json.loads(proc.stdout)
+    assert sheet["columns"][:5] == ["sample_name", "alias", "group", "platform", "purity"]
+    assert sheet["data"] == [["NA12878", "sampleA", "NA12878_group", "DNBSEQ", 0.8, "", "fq1", "", "dna", "fusions"]]
+    with tempfile.TemporaryDirectory(prefix="metadata-validate-") as tmp_name:
+        out = pathlib.Path(tmp_name) / "summary.json"
+        proc = run(
+            [sys.executable, "-I", str(ROOT / "scripts" / "validate_metadata.py"), "--output", str(out)],
+            env=env,
+        )
+        assert proc.returncode == 0, proc.stderr
+        summary = json.loads(out.read_text())
+        assert summary["validated"] is True and summary["population_db_alias"] == "sampleA"
+        bad_env = dict(env, OXO_SAMPLE_ALIAS="a'b")
+        out_bad = pathlib.Path(tmp_name) / "bad.json"
+        proc = run(
+            [sys.executable, "-I", str(ROOT / "scripts" / "validate_metadata.py"), "--output", str(out_bad)],
+            env=bad_env,
+        )
+        assert proc.returncode != 0
+        assert "sample_alias" in (proc.stdout + proc.stderr)
+        assert not out_bad.exists()
+    print("  metadata validation: identifiers/enums/purity/population alias fail closed; CLI env modes")
+
+
+def check_guard_wiring():
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
+        print("  guard wiring: skipped (tomllib unavailable)")
+        return
+    rules = {}
+    for path in sorted((ROOT / "modules").glob("*.oxoflow")):
+        data = tomllib.loads(path.read_text())
+        for rule in data.get("rules", []):
+            rules[rule["name"]] = (path, rule)
+    assert "validate_metadata" in rules
+    vpath, vrule = rules["validate_metadata"]
+    assert vpath.name == "metadata.oxoflow"
+    assert "scripts/validate_metadata.py" in vrule["input"]
+    for key in (
+        "OXO_SAMPLE_ID", "OXO_GROUP_NAME", "OXO_SAMPLE_ALIAS", "OXO_SAMPLE_PLATFORM",
+        "OXO_SAMPLE_PURITY", "OXO_UMI_READ", "OXO_DATATYPE", "OXO_CALLING",
+        "OXO_POPULATION_DB_ALIAS",
+    ):
+        assert f"{{config." in vrule["envvars"][key], (key, vrule["envvars"][key])
+    for name, (path, rule) in rules.items():
+        if name == "validate_metadata":
+            continue
+        assert "metadata::validate_metadata" in rule.get("depends_on", []), (
+            f"{path.name}:{name} does not depend on metadata::validate_metadata"
+        )
+    scenario_rule = rules["render_scenario"][1]
+    assert "scripts/render_scenario.py" in scenario_rule["input"]
+    assert "{config.scenario_file}" in scenario_rule["input"]
+    assert "render_scenario_custom" not in rules
+    pop_shell = rules["population_filter_variants"][1]["shell"]
+    assert 'pop_db_alias="{config.population_db_alias}"' in pop_shell
+    assert '[ -n "$pop_db_alias" ] || pop_db_alias="{config.sample_alias}"' in pop_shell
+    assert 'bcftools view --samples "$pop_db_alias"' in pop_shell
+    assert "--samples {config.population_db_alias}" not in pop_shell
+    for qc_rule in ("somalier_groups", "plot_putative_sample_swaps"):
+        rule = rules[qc_rule][1]
+        assert "validate_metadata.py --sample-sheet-json" in rule["shell"]
+        assert "--samples '{" not in rule["shell"]
+        assert "OXO_SAMPLE_ID" in rule["envvars"]
+    # UMI port limitation must stay truthful: no fastp UMI extraction wired.
+    for fastp_rule in ("fastp_pe", "fastp_se"):
+        assert "--umi" not in rules[fastp_rule][1]["shell"]
+    assert "--BARCODE_TAG BX" in rules["mark_duplicates_umi"][1]["shell"]
+    # Metadata CLI tokens are quoted in shells (defense in depth with validation).
+    all_shells = {name: rule["shell"] for name, (_, rule) in rules.items()}
+    for needle in (
+        "--obs {config.sample_alias}=",
+        "--vcf-tumor-id {config.sample_alias}",
+        "--tumor-id {config.group_name}_{config.sample_alias}",
+        "--sample-alias {config.sample_alias}",
+        "--group {config.group_name}",
+    ):
+        offenders = [name for name, sh in all_shells.items() if needle in sh]
+        assert not offenders, (needle, offenders)
+    assert '--obs "{config.sample_alias}=' in rules["varlociraptor_call_freebayes"][1]["shell"]
+    assert '--vcf-tumor-id "{config.sample_alias}"' in rules["group_vcf_to_maf_variants"][1]["shell"]
+    assert '--sample-alias "{config.sample_alias}"' in rules["create_mutational_context_file"][1]["shell"]
+    main_text = (ROOT / "main.oxoflow").read_text()
+    assert 'population_db_alias = ""' in main_text
+    assert 'population_db_alias = "tumor"' not in main_text
+    assert "umi_read" in main_text and "fq1" in main_text
+    readme = (ROOT / "README.md").read_text()
+    assert "umi_read=BX" not in readme
+    assert "default scenario expects `tumor`" not in readme
+    assert "Host Python 3" in readme
+    assert "no fastp UMI extraction" in readme
+    assert "population_db_alias` empty follows" in readme
+    assert "somatic_tumor_low" in readme and "sample keys must be exactly" in readme
+    assert "`oxo-flow dry-run` only previews the plan" in readme
+    assert "prior baseline render corresponds to" in readme
+    print("  guard wiring: validator dependency on every rule; safe JSON/quoted metadata; docs aligned")
 
 
 def check_no_hardcoded_sample_in_modules():
@@ -356,6 +780,8 @@ def main():
     check_render_scenario()
     check_render_scenario_rule_shell()
     check_report_variables()
+    check_metadata_validation()
+    check_guard_wiring()
     print("PASS: sample/group parameterization checks")
     return 0
 

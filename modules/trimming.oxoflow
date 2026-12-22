@@ -41,6 +41,7 @@ name = "trimming"
 # and gzip the two mates with pigz.
 [[rules]]
 name = "get_sra"
+depends_on = ["metadata::validate_metadata"]
 description = "Download and split the SRA run into FASTQ mates (fasterq-dump v7.6.0 wrapper)"
 when = "config.trimming_activate"
 target = true
@@ -70,6 +71,7 @@ conda = "envs/sra_tools.yaml"
 # the fq1/fastq.gz instance (see header).
 [[rules]]
 name = "fastp_pipe"
+depends_on = ["metadata::validate_metadata"]
 description = "Concatenate unit read files into a single FASTQ (cat)"
 when = "config.trimming_activate"
 target = true
@@ -85,6 +87,7 @@ log = "logs/pipe-fastqs/fastp/{config.sample_id}-lane1.fq1.fastq.gz.log"
 # fastp v6.2.0 wrapper, single-end branch (--in1/--out1).
 [[rules]]
 name = "fastp_se"
+depends_on = ["metadata::validate_metadata"]
 description = "Trim single-end reads with fastp (fastp v6.2.0 wrapper)"
 when = "config.trimming_activate"
 target = true
@@ -111,6 +114,7 @@ conda = "envs/fastp.yaml"
 # fastp v6.2.0 wrapper, paired-end branch (--in1/--in2/--out1/--out2).
 [[rules]]
 name = "fastp_pe"
+depends_on = ["metadata::validate_metadata"]
 description = "Trim paired-end reads with fastp (fastp v6.2.0 wrapper)"
 when = "config.trimming_activate"
 target = true

@@ -1,0 +1,44 @@
+# Configured sample metadata validation (workflow-level preflight).
+#
+# The port replaced the upstream samples.tsv sheet with [config] metadata keys,
+# so upstream's samples.schema.yaml checks would otherwise be skipped. This
+# rule validates every metadata value before any other rule can spawn
+# (all rules depend_on metadata::validate_metadata) and fails closed on:
+#   * identifiers (sample_id, group_name, sample_alias, sample_platform) that
+#     do not match ^[a-zA-Z0-9_-]+$ or are empty;
+#   * sample_purity outside 0.0-1.0 or non-finite;
+#   * umi_read outside "", "fq1", "fq2", "both" (upstream enum; the port
+#     currently uses non-empty as the UMI-flow switch only);
+#   * datatype outside dna/rna, calling outside the supported port modes, or
+#     a non-empty population_db_alias that differs from sample_alias.
+#
+# Values reach scripts/validate_metadata.py through rule-level envvars, which
+# the engine passes to the process environment rather than interpolating into
+# shell text; spaces/quotes in overrides therefore produce a clear validation
+# error instead of a broken command. The validator is stdlib-only Python 3
+# (documented host requirement) and is also the source of the safe samples
+# JSON used by the somalier rules.
+
+[workflow]
+name = "metadata"
+
+[[rules]]
+name = "validate_metadata"
+description = "Validate configured sample metadata (identifiers, enums, purity) before any rule runs"
+input = ["scripts/validate_metadata.py"]
+output = ["results/metadata-validation.json"]
+shell = """(set -euo pipefail
+python3 scripts/validate_metadata.py --output {output}
+test -s {output}) 2> {log}"""
+log = "logs/metadata-validation.log"
+
+[rules.envvars]
+OXO_SAMPLE_ID = "{config.sample_id}"
+OXO_GROUP_NAME = "{config.group_name}"
+OXO_SAMPLE_ALIAS = "{config.sample_alias}"
+OXO_SAMPLE_PLATFORM = "{config.sample_platform}"
+OXO_SAMPLE_PURITY = "{config.sample_purity}"
+OXO_UMI_READ = "{config.umi_read}"
+OXO_DATATYPE = "{config.datatype}"
+OXO_CALLING = "{config.calling}"
+OXO_POPULATION_DB_ALIAS = "{config.population_db_alias}"

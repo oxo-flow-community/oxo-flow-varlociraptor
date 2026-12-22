@@ -9,9 +9,20 @@ reports follow `sample_id`, `group_name`, `sample_alias`, `sample_platform`,
 `sample_purity`, `umi_read`, `datatype` and `calling` without hand-editing the
 resource files.
 
+Validation is fail-closed: metadata must satisfy the same identifier/enum/
+purity contract as `scripts/validate_metadata.py`, and any unknown or
+unresolved `__...__` placeholder left in the document raises ValueError.
+
 Standard library only: `scripts/datavzrd.py` imports it, and the offline tests
 can exercise the rendering without pandas/yte installed.
 """
+
+import pathlib
+import re
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from validate_metadata import validate_metadata  # noqa: E402
 
 TOKENS = {
     "__SAMPLE_ID__": "sample_id",
@@ -25,25 +36,35 @@ TOKENS = {
 }
 
 REQUIRED_KEYS = tuple(TOKENS.values())
+PLACEHOLDER_RE = re.compile(r"__[A-Za-z0-9_]+__")
 
 
 def _typed_values(metadata):
-    missing = [key for key in REQUIRED_KEYS if key not in metadata]
-    if missing:
-        raise ValueError(
-            "report variables metadata missing required key(s): " + ", ".join(missing)
-        )
+    normalized = validate_metadata(metadata)
     values = {}
     for token, key in TOKENS.items():
-        value = metadata[key]
-        if key == "sample_purity":
-            value = float(value)
-        elif value is None:
-            value = ""
-        else:
-            value = str(value)
-        values[token] = value
+        values[token] = normalized[key]
     return values
+
+
+def unresolved_placeholders(document):
+    """Return the sorted unknown `__...__` placeholders left in a document."""
+    found = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(key)
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, str):
+            for match in PLACEHOLDER_RE.finditer(node):
+                found.add(match.group(0))
+
+    walk(document)
+    return sorted(found)
 
 
 def _substitute(node, values, unresolved):
@@ -58,9 +79,8 @@ def _substitute(node, values, unresolved):
         for token, value in values.items():
             if token in node:
                 node = node.replace(token, str(value))
-        for token in TOKENS:
-            if token in node:
-                unresolved.add(token)
+        for match in PLACEHOLDER_RE.finditer(node):
+            unresolved.add(match.group(0))
         return node
     return node
 
@@ -75,3 +95,26 @@ def render_variables_document(document, metadata):
             "unresolved report variables placeholder(s): " + ", ".join(sorted(unresolved))
         )
     return rendered
+
+
+def prepare_variables_document(document, metadata=None):
+    """Prepare a datavzrd variables document, failing closed on leftovers.
+
+    With metadata, substitute all eight tokens through render_variables_document
+    (which validates metadata and rejects unknown placeholders). Without
+    metadata, the document must already be concrete: the shipped tokenized
+    templates therefore fail with an actionable error instead of silently
+    passing `__SAMPLE_ID__`-style strings to datavzrd.
+    """
+    if metadata:
+        return render_variables_document(document, metadata)
+    leftover = unresolved_placeholders(document)
+    if leftover:
+        raise ValueError(
+            "unresolved report variables placeholder(s): "
+            + ", ".join(leftover)
+            + "; pass all eight metadata flags (--sample-id, --group-name, "
+            "--sample-alias, --sample-platform, --sample-purity, --umi-read, "
+            "--datatype, --calling) or pre-render the variables JSON"
+        )
+    return document

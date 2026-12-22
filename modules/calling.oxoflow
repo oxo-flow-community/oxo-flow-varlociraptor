@@ -20,15 +20,16 @@
 # Deviations (details in README.md):
 #   * render_scenario renders the upstream yte template (config/scenario.yaml)
 #     for config.sample_alias and config.sample_purity; a non-empty
-#     config.scenario_file is copied verbatim instead.
+#     config.scenario_file is validated and copied verbatim instead (script
+#     and configured scenario_file are declared rule inputs).
 #   * infer_genotypes is false as in the default config, so the call command
 #     writes the raw posterior probabilities ("generic" subcommand).
 #   * scatteritem wildcard frozen to 0 (scatter.calling(16) collapsed).
 #   * bcf_index for the fusions callset lives in filtering.oxoflow
 #     (filtering::bcf_index_fusions_callset) together with the fusions
 #     FDR-control chain it feeds.
-#   * A group whose `calling` metadata includes "fusions" re-wires the
-#     calling flow to the arriba candidates (upstream get_candidate_calls for
+#   * When config.calling includes "fusions", the calling flow is re-wired
+#     to the arriba candidates (upstream get_candidate_calls for
 #     caller=arriba consumes the UNFILTERED group concat
 #     results/candidate-calls/arriba/{config.group_name}/{config.group_name}.bcf) with the arriba
 #     extra --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER
@@ -46,11 +47,19 @@
 name = "calling"
 
 # ---- upstream rule: render_scenario ----------------------------------------
-# Renders the scenario for config.sample_alias / config.sample_purity;
-# a non-empty config.scenario_file is copied verbatim instead.
+# Renders the scenario for config.sample_alias / config.sample_purity, or
+# validates and copies a configured custom scenario_file verbatim. Both
+# generated and custom scenarios are validated by scripts/render_scenario.py
+# (sample keys, default six events, purity 0..1). The renderer script and the
+# optional configured custom scenario are declared inputs, so editing either
+# invalidates/reruns the rule without --rerun (the engine drops an empty input
+# path when scenario_file is unset); config values are in the command, so
+# alias/purity/group changes invalidate as well.
 [[rules]]
 name = "render_scenario"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the Varlociraptor scenario for the configured sample group"
+input = ["scripts/render_scenario.py", "{config.scenario_file}"]
 output = ["results/scenarios/{config.group_name}.yaml"]
 shell = """(set -euo pipefail
 mkdir -p results/scenarios
@@ -63,6 +72,7 @@ log = "logs/scenarios/{config.group_name}.log"
 # ---- upstream rule: varlociraptor_alignment_properties ---------------------
 [[rules]]
 name = "varlociraptor_alignment_properties"
+depends_on = ["metadata::validate_metadata"]
 description = "Estimate alignment properties (varlociraptor estimate alignment-properties)"
 input = [
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
@@ -83,6 +93,7 @@ conda = "envs/varlociraptor.yaml"
 # idiom as the consensus BQSR twins in consensus.oxoflow).
 [[rules]]
 name = "varlociraptor_preprocess_freebayes"
+depends_on = ["metadata::validate_metadata"]
 description = "Preprocess observations from freebayes candidates (--max-depth 200)"
 when = "!config.calling_atomize"
 input = [
@@ -105,6 +116,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "varlociraptor_preprocess_freebayes_atomized"
+depends_on = ["metadata::validate_metadata"]
 description = "Preprocess observations from freebayes candidates (--max-depth 200 --atomic-candidate-variants, calling/atomize branch)"
 when = "config.calling_atomize"
 input = [
@@ -128,6 +140,7 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: varlociraptor_preprocess (delly) -----------------------
 [[rules]]
 name = "varlociraptor_preprocess_delly"
+depends_on = ["metadata::validate_metadata"]
 description = "Preprocess observations from delly candidates (--max-depth 200)"
 input = [
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
@@ -152,6 +165,7 @@ conda = "envs/varlociraptor.yaml"
 # dropped the old "-o /dev/stdout" workaround from the call extra.
 [[rules]]
 name = "varlociraptor_call_freebayes"
+depends_on = ["metadata::validate_metadata"]
 description = "Call variants with Varlociraptor from freebayes observations"
 input = [
     "results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf",
@@ -160,7 +174,7 @@ input = [
 output = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 shell = """(set -euo pipefail
 varlociraptor call variants generic \
-  --obs {config.sample_alias}=results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf \
+  --obs "{config.sample_alias}=results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf" \
   --scenario {input[1]} > {output}
 test -s {output}) 2> {log}"""
 
@@ -172,6 +186,7 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: varlociraptor_call (delly) -----------------------------
 [[rules]]
 name = "varlociraptor_call_delly"
+depends_on = ["metadata::validate_metadata"]
 description = "Call variants with Varlociraptor from delly observations"
 input = [
     "results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf",
@@ -180,7 +195,7 @@ input = [
 output = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 shell = """(set -euo pipefail
 varlociraptor call variants generic \
-  --obs {config.sample_alias}=results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf \
+  --obs "{config.sample_alias}=results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf" \
   --scenario {input[1]} > {output}
 test -s {output}) 2> {log}"""
 
@@ -193,6 +208,7 @@ conda = "envs/varlociraptor.yaml"
 # bcftools sort v2.6.0 wrapper (mem_mb 8000).
 [[rules]]
 name = "sort_calls_freebayes"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the freebayes calls (bcftools sort v2.6.0 wrapper)"
 input = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf"]
@@ -213,6 +229,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: sort_calls (delly) -------------------------------------
 [[rules]]
 name = "sort_calls_delly"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the delly calls (bcftools sort v2.6.0 wrapper)"
 input = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf"]
@@ -233,6 +250,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: bcf_index (varlociraptor calls) ------------------------
 [[rules]]
 name = "bcf_index_freebayes"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted freebayes calls (bcftools index)"
 input = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf"]
 output = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf.csi"]
@@ -244,6 +262,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_delly"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted delly calls (bcftools index)"
 input = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf"]
 output = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf.csi"]
@@ -257,6 +276,7 @@ conda = "envs/bcftools.yaml"
 # bcftools concat v2.3.2 wrapper (extra -a): merge freebayes + delly calls.
 [[rules]]
 name = "bcftools_concat"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge freebayes and delly calls (bcftools concat v2.3.2 wrapper)"
 input = [
     "results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf",
@@ -278,6 +298,7 @@ conda = "envs/bcftools.yaml"
 # (upstream layout) so the when-pruning fans out per group at plan time.
 [[rules]]
 name = "varlociraptor_preprocess_arriba"
+depends_on = ["metadata::validate_metadata"]
 description = "Preprocess observations from arriba fusion candidates (--propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
@@ -302,6 +323,7 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: varlociraptor_call (arriba, fusions mode) --------------
 [[rules]]
 name = "varlociraptor_call_arriba"
+depends_on = ["metadata::validate_metadata"]
 description = "Call fusions with Varlociraptor from arriba observations"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
@@ -311,7 +333,7 @@ input = [
 output = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 shell = """(set -euo pipefail
 varlociraptor call variants --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER generic \
-  --obs {config.sample_alias}=results/observations/arriba/{config.group_name}/{config.sample_id}.0.bcf \
+  --obs "{config.sample_alias}=results/observations/arriba/{config.group_name}/{config.sample_id}.0.bcf" \
   --scenario {input[1]} > {output}
 test -s {output}) 2> {log}"""
 
@@ -323,6 +345,7 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: sort_calls (arriba, fusions mode) ----------------------
 [[rules]]
 name = "sort_calls_arriba"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the arriba calls (bcftools sort v2.6.0 wrapper)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
@@ -344,6 +367,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: bcf_index (arriba calls, fusions mode) -----------------
 [[rules]]
 name = "bcf_index_arriba"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted arriba calls (bcftools index)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.bcf"]
@@ -358,6 +382,7 @@ conda = "envs/bcftools.yaml"
 # get_scattered_calls for calling_type=fusions resolves the caller to arriba.
 [[rules]]
 name = "bcftools_concat_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge the arriba calls into the fusions callset (bcftools concat v2.3.2 wrapper, -a)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [

@@ -35,7 +35,7 @@
 #     instantiated with calling_type=fusions; only vartype BND exists there —
 #     fusions vartype list is ["BND"]) is appended as separate rules gated on
 #     the config.calling:
-#     `wildcard.calling == "fusions" || wildcard.calling == "variants,fusions"`
+#     `config.calling == "fusions" || config.calling == "variants,fusions"`
 #     (same gate as the calling.oxoflow continuation rules). Per upstream
 #     get_control_fdr_input, the fusions branch bypasses the annotation filter
 #     (the filtered_ann fallback requires calling_type == "variants") and
@@ -58,6 +58,7 @@ name = "filtering"
 # gene IDs never match a SYMBOL filter and produced an empty filtered callset.
 [[rules]]
 name = "filter_by_annotation"
+depends_on = ["metadata::validate_metadata"]
 description = "Keep HIGH-impact variants in super-interesting genes (vembrane filter)"
 input = [
     "results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf",
@@ -81,6 +82,7 @@ conda = "envs/vembrane.yaml"
 # bcftools concat v2.3.2 wrapper (-a) over the annotation-filtered chunks.
 [[rules]]
 name = "gather_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather annotation-filtered chunks (bcftools concat v2.3.2 wrapper)"
 input = [
     "results/calls/filtered/filtered_ann/{config.group_name}/some_id/{config.group_name}.variants.0.bcf",
@@ -99,6 +101,7 @@ conda = "envs/bcftools.yaml"
 # `present` was dropped in v6.13.0) and optional --as-artifact events.
 [[rules]]
 name = "control_fdr_SNV"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for SNVs (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.SNV.variants.bcf"]
@@ -116,6 +119,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_INS"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for insertions (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.INS.variants.bcf"]
@@ -133,6 +137,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_DEL"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for deletions (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.DEL.variants.bcf"]
@@ -150,6 +155,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_MNV"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for MNVs (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.MNV.variants.bcf"]
@@ -167,6 +173,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_BND"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for breakends (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.BND.variants.bcf"]
@@ -184,6 +191,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_INV"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for inversions (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.INV.variants.bcf"]
@@ -201,6 +209,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_DUP"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for duplications (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.DUP.variants.bcf"]
@@ -218,6 +227,7 @@ conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "control_fdr_REP"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for repeat expansions (varlociraptor control-fdr, local-smart, fdr 0.05)"
 input = ["results/calls/filtered/{config.group_name}/some_id/{config.group_name}.variants.filtered_ann.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.REP.variants.bcf"]
@@ -237,6 +247,7 @@ conda = "envs/varlociraptor.yaml"
 # bcftools concat v2.3.2 wrapper (-a) over the 8 vartype-specific callsets.
 [[rules]]
 name = "merge_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge vartype-specific FDR-controlled calls (bcftools concat v2.3.2 wrapper)"
 input = [
     "results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.SNV.variants.bcf",
@@ -269,6 +280,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: convert_phred_scores ------------------------------------
 [[rules]]
 name = "convert_phred_scores"
+depends_on = ["metadata::validate_metadata"]
 description = "Decode phred scores to normal probabilities (varlociraptor decode-phred)"
 input = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.bcf"]
 output = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.normal-probs.bcf"]
@@ -284,6 +296,7 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: bcf_index (annotation-filtered calls) -------------------
 [[rules]]
 name = "bcf_index_filtered"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the annotation-filtered calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/filtered/filtered_ann/{config.group_name}/some_id/{config.group_name}.variants.0.bcf"]
 output = ["results/calls/filtered/filtered_ann/{config.group_name}/some_id/{config.group_name}.variants.0.bcf.csi"]
@@ -296,6 +309,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: bcf_index (fdr-controlled calls) ------------------------
 [[rules]]
 name = "bcf_index_fdr_SNV"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled SNV calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.SNV.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.SNV.variants.bcf.csi"]
@@ -307,6 +321,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_INS"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled INS calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.INS.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.INS.variants.bcf.csi"]
@@ -318,6 +333,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_DEL"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled DEL calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.DEL.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.DEL.variants.bcf.csi"]
@@ -329,6 +345,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_MNV"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled MNV calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.MNV.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.MNV.variants.bcf.csi"]
@@ -340,6 +357,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_BND"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled BND calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.BND.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.BND.variants.bcf.csi"]
@@ -351,6 +369,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_INV"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled INV calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.INV.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.INV.variants.bcf.csi"]
@@ -362,6 +381,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_DUP"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled DUP calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.DUP.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.DUP.variants.bcf.csi"]
@@ -373,6 +393,7 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "bcf_index_fdr_REP"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled REP calls (bcftools index v2.6.0 wrapper)"
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.REP.variants.bcf"]
 output = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.REP.variants.bcf.csi"]
@@ -395,6 +416,7 @@ conda = "envs/bcftools.yaml"
 # csi via bcf_index (ruleorder annotated_index > bcf_index).
 [[rules]]
 name = "bcf_index_fusions_callset"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the fusions callset (bcftools index v2.6.0 wrapper)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/{config.group_name}/{config.group_name}.fusions.0.bcf"]
@@ -410,6 +432,7 @@ conda = "envs/bcftools.yaml"
 # "varlociraptor" callset (the annotation filter applies to variants only).
 [[rules]]
 name = "gather_annotated_calls_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the fusions callset into the final-calls layout (bcftools concat v2.3.2 wrapper)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
@@ -428,6 +451,7 @@ conda = "envs/bcftools.yaml"
 # filtered_ann branch requires calling_type == "variants").
 [[rules]]
 name = "control_fdr_BND_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR control for fusions breakends (varlociraptor control-fdr, local-smart, fdr 0.05)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/final-calls/{config.group_name}/{config.group_name}.fusions.annotated.bcf"]
@@ -447,6 +471,7 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: bcf_index (fdr-controlled fusions BND calls) ------------
 [[rules]]
 name = "bcf_index_fdr_BND_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the FDR-controlled fusions BND calls (bcftools index v2.6.0 wrapper)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/calls/fdr-controlled/{config.group_name}/some_id/{config.group_name}.BND.fusions.bcf"]
@@ -462,6 +487,7 @@ conda = "envs/bcftools.yaml"
 # output path matches maf::group_bcf_to_vcf_fusions' input.
 [[rules]]
 name = "merge_calls_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge FDR-controlled fusions calls (bcftools concat v2.3.2 wrapper)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
@@ -478,6 +504,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: convert_phred_scores (fusions) --------------------------
 [[rules]]
 name = "convert_phred_scores_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Decode phred scores to normal probabilities for the fusions callset (varlociraptor decode-phred)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.bcf"]

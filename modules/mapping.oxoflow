@@ -50,6 +50,7 @@ name = "mapping"
 # ---- upstream rule: merge_trimmed_fastqs (R1) ------------------------------
 [[rules]]
 name = "merge_trimmed_fastqs_r1"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge (here: pass through) R1 reads into results/merged"
 when = "!config.trimming_activate"
 input = ["{config.reads_dir}/{config.sample_id}_1.fastq.gz"]
@@ -60,6 +61,7 @@ log = "logs/merged/{config.sample_id}_R1.log"
 # ---- upstream rule: merge_trimmed_fastqs (R1, trimmed branch) ---------------
 [[rules]]
 name = "merge_trimmed_fastqs_r1_trimmed"
+depends_on = ["metadata::validate_metadata"]
 description = "Pass fastp-trimmed R1 reads into results/merged"
 when = "config.trimming_activate"
 input = ["results/trimmed/{config.sample_id}/lane1_R1.fastq.gz"]
@@ -70,6 +72,7 @@ log = "logs/merged/{config.sample_id}_R1.log"
 # ---- upstream rule: merge_trimmed_fastqs (R2) ------------------------------
 [[rules]]
 name = "merge_trimmed_fastqs_r2"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge (here: pass through) R2 reads into results/merged"
 when = "!config.trimming_activate"
 input = ["{config.reads_dir}/{config.sample_id}_2.fastq.gz"]
@@ -80,6 +83,7 @@ log = "logs/merged/{config.sample_id}_R2.log"
 # ---- upstream rule: merge_trimmed_fastqs (R2, trimmed branch) ---------------
 [[rules]]
 name = "merge_trimmed_fastqs_r2_trimmed"
+depends_on = ["metadata::validate_metadata"]
 description = "Pass fastp-trimmed R2 reads into results/merged"
 when = "config.trimming_activate"
 input = ["results/trimmed/{config.sample_id}/lane1_R2.fastq.gz"]
@@ -92,6 +96,7 @@ log = "logs/merged/{config.sample_id}_R2.log"
 # conversion as upstream).
 [[rules]]
 name = "map_reads_vg"
+depends_on = ["metadata::validate_metadata"]
 description = "Map DNA reads to the HPRC v1.1 pangenome with vg giraffe (vg giraffe v9.9.0 wrapper)"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate"
 input = [
@@ -128,6 +133,7 @@ conda = "envs/vg.yaml"
 # ---- upstream rule: postprocess_vg_alignments ------------------------------
 [[rules]]
 name = "postprocess_vg_alignments"
+depends_on = ["metadata::validate_metadata"]
 description = "Fix pangenome contig names, fixmate, and add the read group"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate"
 input = ["results/mapped/vg/{config.sample_id}.raw.bam"]
@@ -153,6 +159,7 @@ conda = "envs/samtools.yaml"
 # samtools sort v9.15.0 wrapper (16 threads, 32000 MiB -> -m 1800M).
 [[rules]]
 name = "sort_alignments"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the vg-mapped BAM (samtools sort v9.15.0 wrapper)"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate"
 input = ["results/mapped/vg/{config.sample_id}.bam"]
@@ -179,6 +186,7 @@ conda = "envs/samtools.yaml"
 # results/mapped/star/{config.sample_id}.bam. This twin keeps the vg rules unchanged.
 [[rules]]
 name = "sort_alignments_star"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the STAR-mapped RNA BAM (samtools sort v9.15.0 wrapper)"
 when = "config.datatype == \"rna\""
 input = ["results/mapped/star/{config.sample_id}.bam"]
@@ -205,6 +213,7 @@ conda = "envs/samtools.yaml"
 # The bwa mem output results/mapped/bwa/{config.sample_id}.bam feeds this sort twin.
 [[rules]]
 name = "sort_alignments_bwa"
+depends_on = ["metadata::validate_metadata"]
 description = "Coordinate-sort the bwa-mapped BAM (samtools sort v9.15.0 wrapper)"
 when = "config.bwa_align_activate && config.datatype != \"rna\""
 input = ["results/mapped/bwa/{config.sample_id}.bam"]
@@ -228,6 +237,7 @@ conda = "envs/samtools.yaml"
 # ---- upstream rule: bam_index (sorted bwa bam, UMI branch) ------------------
 [[rules]]
 name = "bam_index_sorted_bwa"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted bwa-mapped BAM (samtools index v9.15.0 wrapper)"
 when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read != \"\""
 input = ["results/mapped/bwa/{config.sample_id}.sorted.bam"]
@@ -240,6 +250,7 @@ conda = "envs/samtools.yaml"
 
 [[rules]]
 name = "annotate_umis_bwa"
+depends_on = ["metadata::validate_metadata"]
 description = "Extract UMIs into the BX tag on bwa-mapped reads (umi_tools group)"
 when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read != \"\""
 input = [
@@ -256,6 +267,7 @@ conda = "envs/umi_tools.yaml"
 
 [[rules]]
 name = "mark_duplicates_bwa"
+depends_on = ["metadata::validate_metadata"]
 description = "Mark PCR duplicates on bwa-mapped DNA reads (picard MarkDuplicates)"
 when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read == \"\""
 input = ["results/mapped/bwa/{config.sample_id}.sorted.bam"]
@@ -283,6 +295,7 @@ conda = "envs/picard.yaml"
 
 [[rules]]
 name = "mark_duplicates_umi_bwa"
+depends_on = ["metadata::validate_metadata"]
 description = "Mark PCR duplicates on bwa-mapped UMI-annotated reads (--BARCODE_TAG BX)"
 when = "config.bwa_align_activate && config.datatype != \"rna\" && config.umi_read != \"\""
 input = ["results/mapped/bwa/{config.sample_id}.annotated.bam"]
@@ -316,6 +329,7 @@ conda = "envs/picard.yaml"
 # index only when a consumer requests it.
 [[rules]]
 name = "bam_index_sorted"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted BAM (samtools index v9.15.0 wrapper)"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read != \"\""
 input = ["results/mapped/vg/{config.sample_id}.sorted.bam"]
@@ -328,6 +342,7 @@ conda = "envs/samtools.yaml"
 
 [[rules]]
 name = "bam_index_sorted_star"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted STAR-mapped RNA BAM (samtools index v9.15.0 wrapper)"
 when = "config.datatype == \"rna\" && config.umi_read != \"\""
 input = ["results/mapped/star/{config.sample_id}.sorted.bam"]
@@ -341,13 +356,18 @@ conda = "envs/samtools.yaml"
 # ---- upstream rule: annotate_umis ------------------------------------------
 # umi_tools group (no wrapper upstream, verbatim shell). Gated on a non-empty
 # config.umi_read (upstream: the samples.tsv umi_read column being set, i.e.
-# pd.notna). The annotated BAM is upstream temp() and the only input that
+# pd.notna). Port limitation: the upstream enum value (fq1/fq2/both) is
+# validated but treated only as an on/off switch; upstream's fastp UMI
+# extraction (--umi/--umi_loc/--umi_len, no umi_len key) is not implemented,
+# and reads must already carry colon-separated UMIs in read names. The
+# annotated BAM is upstream temp() and the only input that
 # changes downstream: get_markduplicates_input switches MarkDuplicates to it
 # with --BARCODE_TAG BX. Upstream has no threads/resources on this rule.
 # Note: get_annotate_umis_params (umi_len/umi-position) is dead code upstream
 # — annotate_umis takes no such parameters, so none are rendered here.
 [[rules]]
 name = "annotate_umis"
+depends_on = ["metadata::validate_metadata"]
 description = "Extract UMIs into the BX tag with umi_tools group (upstream mapping.smk annotate_umis)"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read != \"\""
 input = [
@@ -364,6 +384,7 @@ conda = "envs/umi_tools.yaml"
 
 [[rules]]
 name = "annotate_umis_star"
+depends_on = ["metadata::validate_metadata"]
 description = "Extract UMIs into the BX tag on STAR-mapped RNA reads (umi_tools group)"
 when = "config.datatype == \"rna\" && config.umi_read != \"\""
 input = [
@@ -388,6 +409,7 @@ conda = "envs/umi_tools.yaml"
 # (mark_duplicates_umi twin below).
 [[rules]]
 name = "mark_duplicates"
+depends_on = ["metadata::validate_metadata"]
 description = "Mark PCR duplicates with picard MarkDuplicates (markduplicates v2.5.0 wrapper)"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read == \"\""
 input = ["results/mapped/vg/{config.sample_id}.sorted.bam"]
@@ -415,6 +437,7 @@ conda = "envs/picard.yaml"
 
 [[rules]]
 name = "mark_duplicates_star"
+depends_on = ["metadata::validate_metadata"]
 description = "Mark PCR duplicates with picard MarkDuplicates on STAR-mapped RNA reads"
 when = "config.datatype == \"rna\" && config.umi_read == \"\""
 input = ["results/mapped/star/{config.sample_id}.sorted.bam"]
@@ -447,6 +470,7 @@ conda = "envs/picard.yaml"
 # mark_duplicates; the `when` gates are mutually exclusive.
 [[rules]]
 name = "mark_duplicates_umi"
+depends_on = ["metadata::validate_metadata"]
 description = "Mark PCR duplicates with picard MarkDuplicates on the UMI-annotated BAM (--BARCODE_TAG BX)"
 when = "config.datatype != \"rna\" && !config.bwa_align_activate && config.umi_read != \"\""
 input = ["results/mapped/vg/{config.sample_id}.annotated.bam"]
@@ -474,6 +498,7 @@ conda = "envs/picard.yaml"
 
 [[rules]]
 name = "mark_duplicates_umi_star"
+depends_on = ["metadata::validate_metadata"]
 description = "Mark PCR duplicates on STAR-mapped UMI-annotated RNA reads (--BARCODE_TAG BX)"
 when = "config.datatype == \"rna\" && config.umi_read != \"\""
 input = ["results/mapped/star/{config.sample_id}.annotated.bam"]
@@ -503,6 +528,7 @@ conda = "envs/picard.yaml"
 # samtools index v9.15.0 wrapper.
 [[rules]]
 name = "bam_index_dedup"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the deduplicated BAM (samtools index v9.15.0 wrapper)"
 input = ["results/dedup/{config.sample_id}.bam"]
 output = ["results/dedup/{config.sample_id}.bai"]
@@ -520,6 +546,7 @@ conda = "envs/samtools.yaml"
 # upstream temp().
 [[rules]]
 name = "splitncigarreads"
+depends_on = ["metadata::validate_metadata"]
 description = "Split N-cigar reads for RNA data with GATK SplitNCigarReads (wrapper v3.1.0)"
 when = "config.datatype == \"rna\""
 input = [
@@ -553,6 +580,7 @@ conda = "envs/gatk.yaml"
 # apply_bqsr_rna).
 [[rules]]
 name = "bam_index_split"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the split-reads BAM (samtools index v9.15.0 wrapper)"
 when = "config.datatype == \"rna\""
 input = ["results/split/{config.sample_id}.bam"]
@@ -572,6 +600,7 @@ conda = "envs/samtools.yaml"
 # (rna checked first, then consensus).
 [[rules]]
 name = "recalibrate_base_qualities"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the BQSR recalibration table (baserecalibratorspark v1.25.0 wrapper)"
 when = "config.datatype != \"rna\" && !config.consensus_activate && !config.primers_activate"
 input = [
@@ -610,6 +639,7 @@ conda = "envs/gatk.yaml"
 # rule; the `when` gates are mutually exclusive.
 [[rules]]
 name = "recalibrate_base_qualities_rna"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the BQSR recalibration table from the split-reads BAM (baserecalibratorspark v1.25.0 wrapper)"
 when = "config.datatype == \"rna\""
 input = [
@@ -647,6 +677,7 @@ conda = "envs/gatk.yaml"
 # the primer-trimmed BAM wired into the BQSR chain.
 [[rules]]
 name = "recalibrate_base_qualities_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the BQSR recalibration table from the primer-trimmed BAM (baserecalibratorspark)"
 when = "config.datatype != \"rna\" && !config.consensus_activate && config.primers_activate"
 input = [
@@ -685,6 +716,7 @@ conda = "envs/gatk.yaml"
 # (see its comment).
 [[rules]]
 name = "apply_bqsr"
+depends_on = ["metadata::validate_metadata"]
 description = "Apply BQSR with GATK ApplyBQSR (applybqsr v2.3.2 wrapper)"
 when = "config.datatype != \"rna\" && !config.consensus_activate && !config.primers_activate"
 input = [
@@ -721,6 +753,7 @@ conda = "envs/gatk.yaml"
 # exclusive.
 [[rules]]
 name = "apply_bqsr_rna"
+depends_on = ["metadata::validate_metadata"]
 description = "Apply BQSR with GATK ApplyBQSR on the split-reads BAM (applybqsr v2.3.2 wrapper)"
 when = "config.datatype == \"rna\""
 input = [
@@ -753,6 +786,7 @@ conda = "envs/gatk.yaml"
 # ---- upstream rule: apply_bqsr (primer-trimmed twin) ------------------------
 [[rules]]
 name = "apply_bqsr_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Apply BQSR to the primer-trimmed BAM with GATK ApplyBQSR"
 when = "config.datatype != \"rna\" && !config.consensus_activate && config.primers_activate"
 input = [

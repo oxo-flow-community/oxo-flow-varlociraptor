@@ -34,6 +34,7 @@ name = "qc"
 # moved out of the temporary fastqc directory as upstream.
 [[rules]]
 name = "fastqc_r1"
+depends_on = ["metadata::validate_metadata"]
 description = "Run FastQC on R1 (fastqc v2.10.0 wrapper)"
 input = ["{config.reads_dir}/{config.sample_id}_1.fastq.gz"]
 output = [
@@ -61,6 +62,7 @@ conda = "envs/fastqc.yaml"
 # ---- upstream rule: fastqc (R2) --------------------------------------------
 [[rules]]
 name = "fastqc_r2"
+depends_on = ["metadata::validate_metadata"]
 description = "Run FastQC on R2 (fastqc v2.10.0 wrapper)"
 input = ["{config.reads_dir}/{config.sample_id}_2.fastq.gz"]
 output = [
@@ -88,6 +90,7 @@ conda = "envs/fastqc.yaml"
 # ---- upstream rule: samtools_idxstats --------------------------------------
 [[rules]]
 name = "samtools_idxstats"
+depends_on = ["metadata::validate_metadata"]
 description = "Collect per-contig alignment statistics (samtools idxstats v9.15.0 wrapper)"
 input = [
     "results/recal/{config.sample_id}.bam",
@@ -103,6 +106,7 @@ conda = "envs/samtools.yaml"
 # ---- upstream rule: samtools_stats -----------------------------------------
 [[rules]]
 name = "samtools_stats"
+depends_on = ["metadata::validate_metadata"]
 description = "Collect alignment statistics (samtools stats v9.15.0 wrapper)"
 input = ["results/recal/{config.sample_id}.bam"]
 output = ["results/qc/{config.sample_id}.bam.stats"]
@@ -116,6 +120,7 @@ conda = "envs/samtools.yaml"
 # multiqc v9.9.0 wrapper. This is a default target (upstream rule all).
 [[rules]]
 name = "multiqc"
+depends_on = ["metadata::validate_metadata"]
 description = "Aggregate FastQC/idxstats/stats into a MultiQC report (multiqc v9.9.0 wrapper)"
 input = [
     "results/qc/fastqc/{config.sample_id}/lane1.fq1_fastqc.zip",
@@ -140,6 +145,7 @@ conda = "envs/multiqc.yaml"
 # ---- upstream rule: somalier_find_sites (v6.11.0) ---------------------------
 [[rules]]
 name = "somalier_find_sites"
+depends_on = ["metadata::validate_metadata"]
 description = "Find germline population sites for somalier (somalier find-sites)"
 when = "config.sample_swaps_activate"
 input = ["resources/variation.noiupac.vcf.gz"]
@@ -158,6 +164,7 @@ conda = "envs/somalier.yaml"
 # parent of the output (results/somalier/data).
 [[rules]]
 name = "somalier_extract"
+depends_on = ["metadata::validate_metadata"]
 description = "Extract per-sample pileup data for somalier (somalier extract)"
 when = "config.sample_swaps_activate"
 input = [
@@ -182,16 +189,28 @@ conda = "envs/somalier.yaml"
 # frame-encoded JSON idiom.
 [[rules]]
 name = "somalier_groups"
+depends_on = ["metadata::validate_metadata"]
 description = "Write the group -> samples mapping for somalier relate (scripts/somalier_groups.py)"
 when = "config.sample_swaps_activate"
 output = ["resources/somalier/groups.txt"]
 temporary = true
 shell = """
 python scripts/somalier_groups.py \
-  --samples '{"columns": ["sample_name", "alias", "group", "platform", "purity", "panel", "umi_read", "umi_len", "datatype", "calling"], "data": [["{config.sample_id}", "{config.sample_alias}", "{config.group_name}", "{config.sample_platform}", {config.sample_purity}, "", "{config.umi_read}", "", "{config.datatype}", "{config.calling}"]]}' \
+  --samples "$(python scripts/validate_metadata.py --sample-sheet-json)" \
   --output {output} --log {log}
 """
 log = "logs/somalier_groups.log"
+
+[rules.envvars]
+OXO_SAMPLE_ID = "{config.sample_id}"
+OXO_GROUP_NAME = "{config.group_name}"
+OXO_SAMPLE_ALIAS = "{config.sample_alias}"
+OXO_SAMPLE_PLATFORM = "{config.sample_platform}"
+OXO_SAMPLE_PURITY = "{config.sample_purity}"
+OXO_UMI_READ = "{config.umi_read}"
+OXO_DATATYPE = "{config.datatype}"
+OXO_CALLING = "{config.calling}"
+OXO_POPULATION_DB_ALIAS = "{config.population_db_alias}"
 
 [rules.environment]
 conda = "envs/pystats.yaml"
@@ -201,6 +220,7 @@ conda = "envs/pystats.yaml"
 # params.outdir/all prefix is results/somalier/all.
 [[rules]]
 name = "somalier_relate"
+depends_on = ["metadata::validate_metadata"]
 description = "Relate samples (relatedness/concordance) with somalier relate"
 when = "config.sample_swaps_activate"
 input = [
@@ -229,6 +249,7 @@ conda = "envs/somalier.yaml"
 # report() captions/categories are not ported (see module header).
 [[rules]]
 name = "plot_putative_sample_swaps"
+depends_on = ["metadata::validate_metadata"]
 description = "Plot the putative sample-swap graph and heatmap (scripts/plot_putative_sample_swaps.py)"
 when = "config.sample_swaps_activate"
 input = ["results/somalier/all.pairs.tsv"]
@@ -239,10 +260,21 @@ output = [
 target = true
 shell = """
 python scripts/plot_putative_sample_swaps.py --pairs {input[0]} \
-  --samples '{"columns": ["sample_name", "alias", "group", "platform", "purity", "panel", "umi_read", "umi_len", "datatype", "calling"], "data": [["{config.sample_id}", "{config.sample_alias}", "{config.group_name}", "{config.sample_platform}", {config.sample_purity}, "", "{config.umi_read}", "", "{config.datatype}", "{config.calling}"]]}' \
+  --samples "$(python scripts/validate_metadata.py --sample-sheet-json)" \
   --graph {output[0]} --heatmap {output[1]} --log {log}
 """
 log = "logs/plot_putative_sample_swaps.log"
+
+[rules.envvars]
+OXO_SAMPLE_ID = "{config.sample_id}"
+OXO_GROUP_NAME = "{config.group_name}"
+OXO_SAMPLE_ALIAS = "{config.sample_alias}"
+OXO_SAMPLE_PLATFORM = "{config.sample_platform}"
+OXO_SAMPLE_PURITY = "{config.sample_purity}"
+OXO_UMI_READ = "{config.umi_read}"
+OXO_DATATYPE = "{config.datatype}"
+OXO_CALLING = "{config.calling}"
+OXO_POPULATION_DB_ALIAS = "{config.population_db_alias}"
 
 [rules.environment]
 conda = "envs/pystats.yaml"

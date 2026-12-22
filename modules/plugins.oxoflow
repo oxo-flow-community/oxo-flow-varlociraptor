@@ -24,6 +24,7 @@ name = "plugins"
 # ---- upstream rule: download_cadd_scores_for_vep ----------------------------
 [[rules]]
 name = "download_cadd_scores_for_vep"
+depends_on = ["metadata::validate_metadata"]
 description = "Download and preprocess CADD scores for VEP (wget | gzip -d | cut | bgzip)"
 when = "config.plugins_activate"
 output = ["resources/cadd/{config.cadd_build}/{config.cadd_version}/{config.cadd_variant_type}.tsv.gz"]

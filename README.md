@@ -107,6 +107,12 @@ cd oxo-flow-varlociraptor
   upstream v6.13.1 wrapper environment) while the annotation and cache rules
   target the Ensembl release **111** cache/plugins (upstream `ref.release:
   111`); that binary/cache pairing is upstream-faithful, not a port deviation.
+- **Host Python 3 (standard library only)** — `metadata::validate_metadata`
+  and `calling::render_scenario` run `python3 scripts/validate_metadata.py`
+  and `python3 scripts/render_scenario.py` in the system environment (they
+  have no conda environment of their own), so a `python3` interpreter must be
+  on `PATH` before any tool environment is used. `scripts/datavzrd.py` and the
+  somalier helpers run Python from their pinned conda environments.
 - **Disk** — the reference downloads under `resources/` are large (pangenome
   graph ~4.2 GB, known-variants VCF ~12 GB, VEP cache ~26 GB, genome ~3 GB and
   annotation ~1.4 GB unpacked; about 44 GB compressed / 50 GB unpacked total,
@@ -179,9 +185,17 @@ fixtures with staged references or run on your own data as below.
    `<reads_dir>/<sample_id>_1.fastq.gz` and
    `<reads_dir>/<sample_id>_2.fastq.gz`.
 2. Pick a group name, sample alias, platform and purity. `sample_alias` is the
-   VCF/report sample name (the default scenario expects `tumor` and a matching
-   `normal`); `sample_purity` is in `[0, 1]` and sets the scenario's
-   contamination fraction to `1.0 - sample_purity`.
+   VCF/report sample name and is substituted into the default scenario
+   alongside a matching `normal` sample (the shipped default is `tumor`; any
+   alias matching `^[a-zA-Z0-9_-]+$` works). `sample_purity` is in `[0, 1]`
+   and sets the scenario's contamination fraction to `1.0 - sample_purity`.
+   Metadata values are validated fail-closed before any rule runs: `sample_id`,
+   `group_name`, `sample_alias` and `sample_platform` must match
+   `^[a-zA-Z0-9_-]+$` (upstream `samples.schema.yaml`), `sample_purity` must be
+   in `[0, 1]`, and `datatype`/`calling`/`umi_read` must use the values listed
+   in Configuration. Invalid values (spaces, quotes, unsupported enums) fail in
+   `metadata::validate_metadata` with a clear error instead of reaching a
+   broken shell command.
 3. Preview and run with `--arg` overrides:
 
 ```bash
@@ -227,14 +241,29 @@ Useful per-sample branches:
   tables for `group_name`.
 - **RNA**: `--arg datatype=rna` routes DNA alignment from vg giraffe to STAR
   plus GATK SplitNCigarReads and a split-BAM BQSR chain.
-- **UMI**: `--arg umi_read=BX` (or your UMI tag) enables `umi_tools group`
-  and Picard `--BARCODE_TAG` deduplication.
+- **UMI**: `--arg umi_read=fq1` (or `fq2` / `both`, the upstream
+  `samples.schema.yaml` enum for which read carries the UMI) enables
+  `umi_tools group` and Picard `--BARCODE_TAG BX`. **Limitation:** this port
+  currently ignores the specific value (all non-empty values switch the UMI
+  branch on), hardcodes the `BX` barcode tag, and does **not** implement
+  upstream's fastp UMI extraction (`--umi --umi_loc ... --umi_len`, no
+  `umi_len` key). Input reads must already carry UMIs in read names in the
+  colon-separated form expected by `umi_tools group --umi-separator :`
+  before mapping; values outside `""`, `fq1`, `fq2`, `both` are rejected by
+  `metadata::validate_metadata`.
 - **Custom scenario**: a non-empty `--arg scenario_file=/path/scenario.yaml`
-  is copied verbatim to `results/scenarios/<group_name>.yaml`; its sample keys
-  must match `sample_alias` and `normal`. With the empty default, the scenario
-  is rendered from `sample_alias` and `sample_purity` (the upstream
+  is validated and copied verbatim to `results/scenarios/<group_name>.yaml`.
+  Its sample keys must be exactly `sample_alias` and `normal`, and it must
+  define the six upstream default events (`somatic_tumor_low`,
+  `somatic_tumor_medium`, `somatic_tumor_high`, `somatic_normal`,
+  `germline_hom`, `germline_het`) because the variant/fusion table and MAF
+  retain lists are fixed to them; `sample_purity` is still validated in
+  `[0, 1]` even when a custom file is supplied. With the empty default, the
+  scenario is rendered from `sample_alias` and `sample_purity` (the upstream
   `config/scenario.yaml` template). A reference rendering for the default
-  values is kept at `resources/scenarios/SRR702070_group.yaml`.
+  values is kept at `resources/scenarios/SRR702070_group.yaml`. The renderer
+  script and the configured custom file are declared rule inputs, so editing
+  either invalidates and reruns `calling::render_scenario` without `--rerun`.
 - **Targeted panel / offline references**: see `target_regions` in
   Configuration and "Offline / pre-staged references" above.
 
@@ -254,19 +283,28 @@ paths are driven by the `[config]` keys below.
 | `sample_alias` | `tumor` | sample alias in the scenario, VCF sample columns, report tables and MAF |
 | `sample_platform` | `ILLUMINA` | sequencing platform written to read-group `PL` fields and sample metadata |
 | `sample_purity` | `1.0` | tumor purity in `[0, 1]`; scenario contamination fraction = `1.0 - purity` |
-| `scenario_file` | `""` | optional hand-authored scenario YAML copied verbatim to `results/scenarios/{group_name}.yaml`; empty renders the default from `sample_alias`/`sample_purity` |
+| `scenario_file` | `""` | optional hand-authored scenario YAML validated and copied verbatim to `results/scenarios/{group_name}.yaml`; requires sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
 | `skip_ref_downloads` | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
 | `skip_pangenome_autoindex` | `false` | `true` skips `ref::pangenome_autoindex`; the five Giraffe index files must be staged at the declared `resources/pangenome.homo_sapiens.GRCh38.*` paths |
 | `delly_excluded_regions` | `""` | local copy of delly's excluded-regions BED; empty downloads the file pinned to commit `c985b9fc…`; a local path copies to `results/regions/human.hg38.delly_excluded.bed` without network |
 | `pangenome_autoindex_mem` | `""` | optional `vg autoindex -M <value>` target (e.g. `"60G"`); empty omits `-M` |
 | `datavzrd_spells_dir` | `""` | optional local spells tree (`<version>/<category>/<spell>/spell.yaml`); empty uses the online datavzrd spell fetch |
 
+`sample_id`, `group_name`, `sample_alias` and `sample_platform` must match
+`^[a-zA-Z0-9_-]+$` (upstream `samples.schema.yaml`), and `sample_alias` cannot
+be `normal` (reserved for the scenario's matching normal); `metadata::validate_metadata`
+runs first and rejects empty/unsafe identifiers, out-of-range or non-finite
+purity, reserved aliases and unsupported enums before any other rule spawns.
+Because this is a runtime rule, `oxo-flow dry-run` only previews the plan;
+validation executes on `oxo-flow run` (including every targeted rule, which
+waits on it).
+
 ### Calling, filtering and deduplication
 
 | config key | default | notes / units |
 |---|---|---|
 | `datatype` | `"dna"` | `dna` uses vg giraffe (or bwa with `bwa_align_activate`); `rna` routes to STAR + SplitNCigarReads/BQSR twins |
-| `umi_read` | `""` | non-empty UMI tag enables `umi_tools group` + Picard `--BARCODE_TAG BX`; empty disables the UMI flow |
+| `umi_read` | `""` | upstream enum `""`, `fq1`, `fq2`, `both`; non-empty enables `umi_tools group` + Picard `--BARCODE_TAG BX` (port limitation: value is validated but treated as an on/off switch, tag hardcoded `BX`, no fastp UMI extraction/`umi_len`; reads must already carry colon-separated UMIs in read names) |
 | `calling` | `"variants"` | `variants`, `fusions`, or `variants,fusions`; `fusions` re-wires calling to arriba candidates and needs `fusion_activate=true` |
 | `target_regions` | `""` | one BED path (or list in `main.oxoflow`); merged/chr-stripped and intersected into regions and candidate filtering; empty = whole genome |
 | `candidate_filter` | `ANN['IMPACT'] in ['MODERATE', 'HIGH']` | vembrane expression selecting freebayes/delly candidates for Varlociraptor |
@@ -286,7 +324,7 @@ paths are driven by the `[config]` keys below.
 | `trimming_activate` | `false` | SRA download (`fasterq-dump`) + fastp trimming; trimmed mates feed mapping |
 | `primers_activate`, `primers_fa1`, `primers_fa2` | `false`, `""`, `""` | fgbio primer assignment/trimming; set `primers_fa1` (and `primers_fa2` for paired panels); trimmed BAM feeds primer-aware BQSR twins |
 | `maf_activate` | `false` | vcf2maf.pl MAF export for variants and (with `calling=fusions`) fusions |
-| `population_db_activate`, `population_db_path`, `population_db_alias`, `population_db_fdr`, `population_db_events` | `false`, `resources/population_db.variants.bcf`, `tumor`, `0.05`, `somatic_tumor_high,somatic_tumor_medium` | population-db filter/update; events comma-joined |
+| `population_db_activate`, `population_db_path`, `population_db_alias`, `population_db_fdr`, `population_db_events` | `false`, `resources/population_db.variants.bcf`, `""`, `0.05`, `somatic_tumor_high,somatic_tumor_medium` | population-db filter/update; events comma-joined; `population_db_alias` empty follows `sample_alias` (a non-empty value must equal `sample_alias` in this single-sample port) |
 | `bwa_align_activate` | `false` | bwa index + align + sort/dedup twins replace vg giraffe for DNA (`datatype = "rna"` still uses STAR) |
 | `mutational_burden_activate`, `mutational_burden_events` | `false`, `somatic_tumor_low,somatic_tumor_medium,somatic_tumor_high` | covered coding sites + burden curve/hist; events comma-joined |
 | `mutational_signatures_activate` | `false` | COSMIC v3.4 signature fitting + plots (uses `sample_alias`/`group_name`) |
@@ -366,8 +404,9 @@ Further gates inside the default-path modules: `target_regions`,
 - **Scope** — the port models one tumor sample per group with the upstream
   default tumor scenario (`somatic_tumor_high` + `somatic_tumor_medium` events,
   FDR 0.05, mode `local-smart`); multi-sample groups and matched normal BAMs
-  are not modelled. The default configuration executes 88 rules; the full
-  workflow definition validates at **214 rules** / **485 dependencies**
+  are not modelled. The default configuration executes 89 rules (88 workflow rules plus
+  `metadata::validate_metadata`); the full workflow definition validates at
+  **215 rules** / **699 dependencies**
   (gated branches add rules when enabled).
 - **Single chunk** — upstream `scatter.calling(16)` is collapsed to
   `scatteritem=0` (one callset), gathered into the same final BCFs; upstream
@@ -380,15 +419,21 @@ Further gates inside the default-path modules: `target_regions`,
   upstream `vg2svg` and dead tool bindings are not ported.
 - **Tool routing** — default DNA alignment uses vg giraffe (upstream's
   multi-mapper); `bwa_align_activate` switches DNA to bwa; `datatype = "rna"`
-  uses STAR + SplitNCigarReads; `umi_read` adds UMI-tools dedup. Read-group
+  uses STAR + SplitNCigarReads; a non-empty `umi_read` adds `umi_tools group`
+  and `--BARCODE_TAG BX` dedup (no fastp UMI extraction; see the UMI branch
+  limitation above). Read-group
   `PL` uses `sample_platform`; thread budgets are fixed at 24 (mapping/calling)
   or 16 (sorting/consensus) to stay inside typical node allocations rather
   than upstream's 64/96. Rerun-safe overwrite flags are passed to VEP,
   `bcftools index`, MultiQC, datavzrd and the VEP plugin extractor.
 - **Report** — single-group runs have no oncoprint views; the label-sorting
   table, variant/fusion/coverage reports, SWISSPROT column and
-  ProtVar/DECIPHER/AlphaMissense linkouts are ported. VEP binary 115.2 is
-  paired with the Ensembl release 111 cache/plugins as upstream.
+  ProtVar/DECIPHER/AlphaMissense linkouts are ported. The variables templates
+  substitute `config.calling`; the fusion report template is gated on
+  `calling` including fusions, so its prior baseline render corresponds to
+  `calling=fusions` (variant-calls and gene-coverage default renders match the
+  shipped defaults directly). VEP binary 115.2 is paired with the Ensembl
+  release 111 cache/plugins as upstream.
 - **Reproducibility** — delly's excluded-regions BED is pinned to delly commit
   `c985b9fc51de8dcd058cc053c564b5de9fe912a6` (sha256
   `caef8593f82f513694ae41b429680eab8abe39c057a119dae7760715aef006ee`) and
@@ -415,7 +460,7 @@ offline checks: sample/group parameterization (default paths preserved and a
 full override using a new sample id/group/alias/platform/purity plus every
 gated branch), delly pinned download/local copy, pangenome autoindex memory
 and gate, datavzrd spells-path rewiring, clean-tree plan reproducibility
-(88/88 default rules), branch planning for every gated config key, plus the
+(89/89 default rules), branch planning for every gated config key, plus the
 static contract and executed-shell tests in `test/check_audit_contracts.py`,
 `test/test_audit_contracts.py`, `test/test_audit_fixes.py`,
 `test/test_population_annotation.py` and the rendered-shell checks. Tests that

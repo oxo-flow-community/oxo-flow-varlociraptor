@@ -228,6 +228,7 @@
     "testcase_freebayes",
     "transform_gene_annotations",
     "trim_primers",
+    "validate_metadata",
     "varlociraptor_alignment_properties",
     "varlociraptor_call_arriba",
     "varlociraptor_call_delly",
@@ -245,7 +246,7 @@
     "taxonomic profiling with ganon2 (upstream v6.13.0: workflow/rules/taxonomic_profiling.smk, the ganon 2.4.4 env, plot/postprocess scripts and the taxonomy schema section) \u2014 not ported; this optional branch is deferred. The same upstream commit also changed the gated trimming rules from Snakemake temp() to pipe() outputs and added vegafusion/vl-convert-python to envs/pystats.yaml for the ganon plot. oxo-flow has no Snakemake pipe() output equivalent (its `pipe = true` stages remote inputs), so the trimmed-FASTQ pipe optimization is engine-inapplicable and the port's gated fastp rules keep regular outputs; the pystats additions ride with the deferred ganon plot.",
     "benchmarking (CHM1/CHM13): the executable CHM-eval kit and sample download chain (chm_eval_sample -> chm_namesort -> chm_to_fastq, chm_eval_kit, chromosome_map) is targeted, but the chm sample group vertical slice (chm reads through mapping -> calling -> control_fdr) is not ported; gather_benchmark_calls, rename_chromosomes and chm_eval retain orphan inputs and are intentionally not targets (documented boundary, not a verified path)."
   ],
-  "rule_count": 214,
+  "rule_count": 215,
   "tools": [
     "altair",
     "arriba",
@@ -299,15 +300,15 @@
     "engine": "oxo-flow >= 0.12.0 (CI-pinned and acceptance-tested on v0.35.0; validated on 0.38.0)",
     "toolchain": "conda envs \u2014 pinned conda YAML specs (envs/*.yaml, one env per tool pin set; no containers); conda or mamba required; oxo-flow auto-creates content-addressed envs on first use",
     "requirements": [
-      "paired-end FASTQ reads at reads_dir/<sample_id>_1.fastq.gz and reads_dir/<sample_id>_2.fastq.gz (default fixture sample_id SRR702070, group_name SRR702070_group, sample_alias tumor, sample_platform ILLUMINA, sample_purity 1.0; one tumor sample per group). Override sample_id, group_name, reads_dir, sample_alias, sample_platform, sample_purity, datatype, umi_read and calling via --arg or main.oxoflow; fixtures bundled for dry-run",
+      "paired-end FASTQ reads at reads_dir/<sample_id>_1.fastq.gz and reads_dir/<sample_id>_2.fastq.gz (default fixture sample_id SRR702070, group_name SRR702070_group, sample_alias tumor, sample_platform ILLUMINA, sample_purity 1.0; one tumor sample per group). Override sample_id, group_name, reads_dir, sample_alias, sample_platform, sample_purity, datatype, umi_read and calling via --arg or main.oxoflow; metadata::validate_metadata fails closed on identifiers outside ^[a-zA-Z0-9_-]+$, purity outside [0,1], unsupported enums or mismatched population_db_alias; fixtures bundled for dry-run",
       "reference data: downloaded automatically into resources/ by default \u2014 GRCh38 primary assembly FASTA (Ensembl release 111) + .fai/.dict, Ensembl release 111 GTF, VEP cache and plugins (release 111), REVEL scores, Ensembl known-variants VCFs, HPRC v1.1 human pangenome graph, and delly's excluded-regions BED from pinned commit c985b9fc51de8dcd058cc053c564b5de9fe912a6; for offline/air-gapped hosts stage references under any REFDATA_DIR and pass skip_ref_downloads=true, skip_pangenome_autoindex=true (pre-built Giraffe indexes), delly_excluded_regions and datavzrd_spells_dir \u2014 see README",
       "compute: up to 24 threads / 32 GB per rule on the default path (freebayes candidate calling 24 threads with a 24-way parallel split and bcftools 23 threads; vg giraffe mapping 24 threads / samtools view 23 threads; pangenome autoindex 24 threads; samtools sort 16 threads/32G; Varlociraptor calling 8G; consensus/bam-name sorting 16 threads/64G when the gated branches are on)",
-      "tools: pinned conda envs (envs/*.yaml, one env per tool pin set; no containers); conda or mamba required; envs/vep.yaml pins ensembl-vep=115.2 with the Ensembl release 111 cache/plugins (upstream v6.13.1 wrapper pairing)",
+      "tools: pinned conda envs (envs/*.yaml, one env per tool pin set; no containers); conda or mamba required; envs/vep.yaml pins ensembl-vep=115.2 with the Ensembl release 111 cache/plugins (upstream v6.13.1 wrapper pairing); host python3 (standard library only) is required for metadata::validate_metadata and calling::render_scenario",
       "disk: tens of GB of reference downloads under resources/ (~44 GB compressed / ~50 GB unpacked: pangenome graph, VEP cache, known-variants VCFs; plus ~46 GB for pre-built pangenome Giraffe indexes) and results/ for BAMs, BCFs, tables and reports"
     ]
   },
   "repo_url": "https://github.com/oxo-flow-community/oxo-flow-varlociraptor",
   "license": "Apache-2.0",
   "upstream_license": "MIT",
-  "updated": "2026-12-22"
+  "updated": "2026-12-23"
 }

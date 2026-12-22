@@ -51,6 +51,7 @@ name = "maf"
 # bcftools view v3.8.0 wrapper: bcftools view -O v -o {output} {input}.
 [[rules]]
 name = "group_bcf_to_vcf_variants"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the FDR-controlled variants callset to VCF (bcftools view v3.8.0 wrapper)"
 when = "config.maf_activate && (config.calling == \"variants\" || config.calling == \"variants,fusions\")"
 input = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.bcf"]
@@ -64,6 +65,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: group_bcf_to_vcf (fusions) ------------------------------
 [[rules]]
 name = "group_bcf_to_vcf_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the FDR-controlled fusions callset to VCF (bcftools view v3.8.0 wrapper)"
 when = "config.maf_activate && (config.calling == \"fusions\" || config.calling == \"variants,fusions\")"
 input = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.bcf"]
@@ -77,6 +79,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: group_vcf_to_maf (variants) -----------------------------
 [[rules]]
 name = "group_vcf_to_maf_variants"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the variants VCF to MAF with vcf2maf.pl (--inhibit-vep)"
 when = "config.maf_activate && (config.calling == \"variants\" || config.calling == \"variants,fusions\")"
 target = true
@@ -93,11 +96,11 @@ vcf2maf.pl --inhibit-vep \
   --retain-info somatic_tumor_low,somatic_tumor_medium,somatic_tumor_high,somatic_normal,germline_hom,germline_het,artifact,absent \
   --ncbi-build GRCh38 \
   --species homo_sapiens \
-  --vcf-tumor-id {config.sample_alias} \
+  --vcf-tumor-id "{config.sample_alias}" \
   --input-vcf {input[0]} \
   --output-maf {output} \
   --ref-fasta {input[1]} \
-  --tumor-id {config.group_name}_{config.sample_alias}
+  --tumor-id "{config.group_name}_{config.sample_alias}"
 test -s {output}
 if grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | grep "WARNING: No genotype column for"; then
   echo "vcf2maf reported an unexpected missing genotype column" >&2
@@ -113,6 +116,7 @@ conda = "envs/vcf2maf.yaml"
 # retain-fmt/info follow the fusions calling_type helper resolution (header).
 [[rules]]
 name = "group_vcf_to_maf_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the fusions VCF to MAF with vcf2maf.pl (--inhibit-vep)"
 when = "config.maf_activate && (config.calling == \"fusions\" || config.calling == \"variants,fusions\")"
 target = true
@@ -129,11 +133,11 @@ vcf2maf.pl --inhibit-vep \
   --retain-info somatic_tumor_low,somatic_tumor_medium,somatic_tumor_high,somatic_normal,germline_hom,germline_het,artifact,absent,MATEID,GENE_NAME,GENE_ID,EXON_NUMBER \
   --ncbi-build GRCh38 \
   --species homo_sapiens \
-  --vcf-tumor-id {config.sample_alias} \
+  --vcf-tumor-id "{config.sample_alias}" \
   --input-vcf {input[0]} \
   --output-maf {output} \
   --ref-fasta {input[1]} \
-  --tumor-id {config.group_name}_{config.sample_alias}
+  --tumor-id "{config.group_name}_{config.sample_alias}"
 test -s {output}
 if grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | grep "WARNING: No genotype column for"; then
   echo "vcf2maf reported an unexpected missing genotype column" >&2

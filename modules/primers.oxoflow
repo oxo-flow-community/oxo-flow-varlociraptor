@@ -40,6 +40,7 @@ name = "primers"
 # ---- upstream rule: assign_primers ------------------------------------------
 [[rules]]
 name = "assign_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Assign reads to primer pairs (fgbio AssignPrimers)"
 when = "config.primers_activate"
 input = [
@@ -62,6 +63,7 @@ conda = "envs/fgbio.yaml"
 # captured by the shell's 2> {log} instead of the script's redirect_stderr).
 [[rules]]
 name = "filter_primerless_reads"
+depends_on = ["metadata::validate_metadata"]
 description = "Split assigned from primerless reads (scripts/filter_primers.rs)"
 when = "config.primers_activate"
 input = ["results/primers/{config.sample_id}.assigned.bam"]
@@ -80,6 +82,7 @@ conda = "envs/filter_reads.yaml"
 # primer fasta (get_single_primer_flag -> uniform panel without fa2).
 [[rules]]
 name = "trim_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Hard-clip primer sequences (fgbio TrimPrimers -H)"
 when = "config.primers_activate"
 target = true
@@ -109,6 +112,7 @@ conda = "envs/fgbio.yaml"
 # shortest primer is < 32/19 bp (computed from the fasta sequence lines).
 [[rules]]
 name = "map_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Map single-end primer sequences to the reference (bwa mem v2.13.0 wrapper)"
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = [
@@ -146,6 +150,7 @@ conda = "envs/bwa.yaml"
 # is set; bwa mem receives both fastas as a paired read pair.
 [[rules]]
 name = "map_primers_paired"
+depends_on = ["metadata::validate_metadata"]
 description = "Map paired-end primer sequences to the reference (bwa mem v2.13.0 wrapper)"
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = [
@@ -184,6 +189,7 @@ conda = "envs/bwa.yaml"
 # primer fasta: keep mapped pairs).
 [[rules]]
 name = "filter_unmapped_primers"
+depends_on = ["metadata::validate_metadata"]
 description = "Drop unmapped primer alignments (samtools view -F 4)"
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = ["results/primers/uniform_primers.bam"]
@@ -197,6 +203,7 @@ conda = "envs/samtools.yaml"
 # ---- upstream rule: filter_unmapped_primers (paired panel) ------------------
 [[rules]]
 name = "filter_unmapped_primers_paired"
+depends_on = ["metadata::validate_metadata"]
 description = "Drop unmapped primer alignments (samtools view -F 12, paired panel)"
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = ["results/primers/uniform_primers.bam"]
@@ -211,6 +218,7 @@ conda = "envs/samtools.yaml"
 # ext frozen to "bed" for a single primer fasta (upstream get_primer_bed).
 [[rules]]
 name = "primer_to_bed"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert mapped single-end primers to a BED file (samtools sort -n | bamToBed)"
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = ["results/primers/uniform_primers.filtered.bam"]
@@ -225,6 +233,7 @@ conda = "envs/bedtools.yaml"
 # ext frozen to "bedpe" when primers_fa2 is set (upstream get_primer_bed).
 [[rules]]
 name = "primer_to_bed_paired"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert mapped paired primers to a BEDPE file (samtools sort -n | bamToBed -bedpe)"
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = ["results/primers/uniform_primers.filtered.bam"]
@@ -239,6 +248,7 @@ conda = "envs/bedtools.yaml"
 # Adapted to argv: build_primer_regions.py BED --output TSV --log LOG.
 [[rules]]
 name = "build_primer_regions"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the primer regions table from the single-end primer BED (scripts/build_primer_regions.py)"
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = ["results/primers/uniform_primers.bed"]
@@ -252,6 +262,7 @@ conda = "envs/pystats.yaml"
 # ---- upstream rule: build_primer_regions (paired panel) ---------------------
 [[rules]]
 name = "build_primer_regions_paired"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the primer regions table from the paired primer BEDPE (scripts/build_primer_regions.py)"
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = ["results/primers/uniform_primers.bedpe"]
@@ -265,6 +276,7 @@ conda = "envs/pystats.yaml"
 # ---- trimmed BAM index (for the primer-aware BQSR chain) --------------------
 [[rules]]
 name = "bam_index_trimmed"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the primer-trimmed BAM (samtools index v9.15.0 wrapper)"
 when = "config.primers_activate"
 input = ["results/trimmed/{config.sample_id}.trimmed.bam"]

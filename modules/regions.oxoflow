@@ -23,6 +23,7 @@ name = "regions"
 # mosdepth v2.3.2 wrapper; prefix results/regions/{config.group_name}/{config.sample_id}.mosdepth.
 [[rules]]
 name = "build_sample_regions"
+depends_on = ["metadata::validate_metadata"]
 description = "Compute per-base and per-gene coverage with mosdepth (mosdepth v2.3.2 wrapper)"
 input = [
     "results/recal/{config.sample_id}.bam",
@@ -48,6 +49,7 @@ conda = "envs/mosdepth.yaml"
 # ---- upstream rule: merge_expanded_group_regions ---------------------------
 [[rules]]
 name = "merge_expanded_group_regions"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge per-sample regions with 15 kb slack (mergeBed -d 15000)"
 input = ["results/regions/{config.group_name}/{config.sample_id}.quantized.bed.gz"]
 output = ["results/regions/{config.group_name}.expanded_regions.bed"]
@@ -62,6 +64,7 @@ conda = "envs/bedtools.yaml"
 # ---- upstream rule: merge_covered_group_regions ----------------------------
 [[rules]]
 name = "merge_covered_group_regions"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge per-sample covered regions (mergeBed)"
 input = ["results/regions/{config.group_name}/{config.sample_id}.quantized.bed.gz"]
 output = ["results/regions/{config.group_name}.covered_regions.bed"]
@@ -81,6 +84,7 @@ conda = "envs/bedtools.yaml"
 # Empty config value skips the rule in the plan (whole-genome calling, unchanged default).
 [[rules]]
 name = "get_target_regions"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge and chr-strip one or more configured target-region BED files (mergeBed)"
 when = "len(config.target_regions) > 0"
 input = ["{config.target_regions}"]
@@ -107,6 +111,7 @@ conda = "envs/awk_bedtools.yaml"
 # resource, so a clean-tree plan executes the active twin.
 [[rules]]
 name = "filter_group_regions_expanded"
+depends_on = ["metadata::validate_metadata"]
 description = "Restrict expanded regions to the 25 reference chromosomes"
 when = "len(config.target_regions) == 0"
 input = [
@@ -124,6 +129,7 @@ conda = "envs/awk_bedtools.yaml"
 
 [[rules]]
 name = "filter_group_regions_expanded_targets"
+depends_on = ["metadata::validate_metadata"]
 description = "Restrict expanded regions to the 25 reference chromosomes and intersect with configured target regions"
 when = "len(config.target_regions) > 0"
 input = [
@@ -143,6 +149,7 @@ conda = "envs/awk_bedtools.yaml"
 # ---- upstream rule: filter_group_regions (covered) -------------------------
 [[rules]]
 name = "filter_group_regions_covered"
+depends_on = ["metadata::validate_metadata"]
 description = "Restrict covered regions to the 25 reference chromosomes"
 when = "len(config.target_regions) == 0"
 input = [
@@ -160,6 +167,7 @@ conda = "envs/awk_bedtools.yaml"
 
 [[rules]]
 name = "filter_group_regions_covered_targets"
+depends_on = ["metadata::validate_metadata"]
 description = "Restrict covered regions to the 25 reference chromosomes and intersect with configured target regions"
 when = "len(config.target_regions) > 0"
 input = [
@@ -187,6 +195,7 @@ conda = "envs/awk_bedtools.yaml"
 # with an actionable message when the download is unavailable.
 [[rules]]
 name = "download_delly_excluded_regions"
+depends_on = ["metadata::validate_metadata"]
 description = "Fetch delly's excluded regions for hg38 from a pinned commit, or copy a configured local file"
 output = ["results/regions/human.hg38.delly_excluded.bed"]
 shell = """(set -euo pipefail

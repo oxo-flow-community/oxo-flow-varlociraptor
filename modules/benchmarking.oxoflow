@@ -49,6 +49,7 @@ name = "benchmarking"
 # bcftools concat v2.3.2 wrapper (-a) over the chm calling scatter chunks.
 [[rules]]
 name = "gather_benchmark_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the benchmark calling chunks (bcftools concat v2.3.2 wrapper, -a)"
 when = "config.benchmarking_activate"
 input = [
@@ -68,6 +69,7 @@ conda = "envs/bcftools.yaml"
 # environment (samtools =1.24 + curl).
 [[rules]]
 name = "chm_eval_sample"
+depends_on = ["metadata::validate_metadata"]
 description = "Download the CHM1/CHM13 hybrid alignment from EBI (13 GB) and index it (curl)"
 when = "config.benchmarking_activate"
 target = true
@@ -88,6 +90,7 @@ conda = "envs/chm_eval_sample.yaml"
 # samtools sort v9.15.0 wrapper (-n, 16 threads, 64000 MiB -> -m 3600M).
 [[rules]]
 name = "chm_namesort"
+depends_on = ["metadata::validate_metadata"]
 description = "Name-sort the CHM1 alignment (samtools sort v9.15.0 wrapper, -n)"
 when = "config.benchmarking_activate"
 input = ["resources/chm.bam"]
@@ -110,6 +113,7 @@ conda = "envs/samtools.yaml"
 # ---- upstream rule: chm_to_fastq --------------------------------------------
 [[rules]]
 name = "chm_to_fastq"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the name-sorted CHM1 alignment to FASTQ pairs (samtools fastq)"
 when = "config.benchmarking_activate"
 target = true
@@ -135,6 +139,7 @@ conda = "envs/samtools.yaml"
 # resources/benchmarking/chm-eval-kit/ as upstream.
 [[rules]]
 name = "chm_eval_kit"
+depends_on = ["metadata::validate_metadata"]
 description = "Download the CHM-eval kit (curl + tar, CHM-eval v0.5 release)"
 when = "config.benchmarking_activate"
 target = true
@@ -160,6 +165,7 @@ conda = "envs/curl.yaml"
 # ---- upstream rule: chromosome_map ------------------------------------------
 [[rules]]
 name = "chromosome_map"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the chromosome name map for the reference (awk)"
 when = "config.benchmarking_activate"
 target = true
@@ -175,6 +181,7 @@ conda = "envs/awk.yaml"
 # bcftools annotate --rename-chrs then keep autosomes 0-22 + X + Y.
 [[rules]]
 name = "rename_chromosomes"
+depends_on = ["metadata::validate_metadata"]
 description = "Rename chr1 -> chr01-style names and keep autosomes + sex chromosomes (bcftools annotate + view)"
 when = "config.benchmarking_activate"
 input = [
@@ -199,6 +206,7 @@ conda = "envs/bcftools.yaml"
 # a faithful port with an orphan input chain.
 [[rules]]
 name = "chm_eval"
+depends_on = ["metadata::validate_metadata"]
 description = "Evaluate the chr-mapped calls against the CHM-eval kit (run-eval -g 38)"
 when = "config.benchmarking_activate"
 input = [
