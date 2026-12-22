@@ -1031,6 +1031,66 @@ def check_render_scenario():
     print("  render_scenario: byte-identical default; typed-key quoting; YAML styles/malformed validation; copy")
 
 
+def check_render_scenario_scalar_lexer():
+    """S6 regression: the float literal scanner is linear-time and regex-equivalent.
+
+    ``_RUST_FLOAT_RE`` backtracks quadratically on long malformed scalars
+    (``"1" * 100000 + "x"`` took ~200s to reject); ``_is_rust_float_literal``
+    must reject the same language in linear time. The regex stays as the
+    pinned oracle for equivalence.
+    """
+    import random
+    import time
+
+    rs = load_script("render_scenario", "render_scenario.py")
+
+    spot = (
+        "", "+", "-", ".", "+.", "1", "1.", ".5", "+.5", "-1.5", "1e5", "1e",
+        "1e+", "1.e5", "1.2e-3", "1e5x", "1x", "1.2.3", "e5", "+e5", "0.0",
+        "-0", "+0", "00.5", "01", "1٢", "²", ".inf", ".nan", "1_000", "0x10",
+        " 1", "1 ", "1e005", "1e999999", "+-1", "1.5e", "1.5e-", "1" * 400,
+        "1" * 400 + ".25", "1" * 400 + "x",
+    )
+    for text in spot:
+        scanner = rs._is_rust_float_literal(text)
+        oracle = bool(rs._RUST_FLOAT_RE.fullmatch(text))
+        assert scanner == oracle, (text, scanner, oracle)
+
+    rng = random.Random(20261223)
+    alphabet = "0123456789+-.eExX_"
+    fuzz = 0
+    for length in range(0, 8):
+        for _ in range(2000):
+            candidate = "".join(rng.choice(alphabet) for _ in range(length))
+            assert rs._is_rust_float_literal(candidate) == bool(
+                rs._RUST_FLOAT_RE.fullmatch(candidate)
+            ), candidate
+            fuzz += 1
+
+    long_malformed = ("1" * 100000 + "x", "1" * 100000 + ".x")
+    long_valid = ("1" * 100000, "1" * 100000 + ".5", "1" * 100000 + "e5")
+    started = time.perf_counter()
+    for text in long_malformed + long_valid:
+        rs._resolve_plain_scalar(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1.0, (
+        "long scalars took %.3fs to classify (quadratic float-regex "
+        "backtracking reintroduced?)" % elapsed
+    )
+    # classification itself is unchanged for huge scalars: overflow-to-inf
+    # float literals stay "str" (serde falls through to visit_str), malformed
+    # ones fail closed — the assertion is that both happen fast
+    assert rs._resolve_plain_scalar("1" * 100000 + ".5")[0] == "str"
+    assert rs._resolve_plain_scalar("1" * 100000 + "x")[0] == "str"
+    assert rs._resolve_plain_scalar("1" * 100000 + ".x")[0] == "str"
+    assert rs._resolve_plain_scalar("0.5")[0] == "float"
+    print(
+        "  render_scenario scalars: linear float lexer matches regex oracle "
+        "(%d spot/fuzz cases; 100k-char malformed scalars reject in <1s)"
+        % (len(spot) + fuzz)
+    )
+
+
 def check_render_scenario_rule_shell():
     try:
         import tomllib
@@ -1562,6 +1622,7 @@ def main():
     check_default_output(render_default_paths())
     check_override_output()
     check_render_scenario()
+    check_render_scenario_scalar_lexer()
     check_render_scenario_rule_shell()
     check_report_variables()
     check_metadata_validation()
