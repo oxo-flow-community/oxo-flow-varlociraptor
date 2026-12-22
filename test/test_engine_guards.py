@@ -62,6 +62,12 @@ NULL_OPTIONALS_SCENARIO = CUSTOM_SCENARIO.replace(
     1,
 ) + "species: null\n"
 
+SHARED_PLOIDY_ALIAS_SCENARIO = CUSTOM_SCENARIO + """species:
+  ploidy:
+    male: &p {all: 2}
+    female: *p
+"""
+
 IGNORE = shutil.ignore_patterns(
     ".git", ".oxo-flow", "results", "logs", "__pycache__", "*.pyc"
 )
@@ -203,6 +209,16 @@ def check_invalidation(repo, env):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert scenario.read_text() == NULL_OPTIONALS_SCENARIO
 
+    # 2d. R5-3: shared (non-cyclic) YAML aliases are accepted and copied.
+    shared_scenario = repo / "shared-ploidy.yaml"
+    shared_scenario.write_text(SHARED_PLOIDY_ALIAS_SCENARIO)
+    proc = run_target(
+        repo, env, "sample_alias=sampleA", "sample_purity=0.5",
+        "scenario_file=" + str(shared_scenario),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert scenario.read_text() == SHARED_PLOIDY_ALIAS_SCENARIO
+
     # 3. Invalid custom scenario is rejected; no stale output survives.
     custom.write_text(CUSTOM_SCENARIO.replace(
         "  sampleA:\n", "  wrongAlias:\n", 1
@@ -231,6 +247,55 @@ def check_invalidation(repo, env):
                 "    resolution: 0.01\n    resolution: 0.1\n", 1,
             ),
             "duplicate key",
+        ),
+        # R5-1: l2fc( is a literal token in formula.pest.
+        (
+            CUSTOM_SCENARIO.replace(
+                'somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"',
+                'somatic_tumor_low: "l2fc (sampleA,normal) > 0.5"', 1,
+            ),
+            "not a valid Varlociraptor formula",
+        ),
+        # R5-2: serde_yaml scalar forms, not PyYAML YAML 1.1 coercions.
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    fragment_end_bias: yes\n", 1,
+            ),
+            "boolean",
+        ),
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    ploidy: 02\n", 1,
+            ),
+            "unsigned 32-bit integer",
+        ),
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n", "    resolution: \" 0.01 \"\n", 1,
+            ),
+            "resolution",
+        ),
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    germline-mutation-rate: 1_0\n", 1,
+            ),
+            "germline-mutation-rate",
+        ),
+        # R5-3: true cyclic aliases remain rejected cleanly.
+        (
+            CUSTOM_SCENARIO + "species:\n  ploidy: &p\n    male: *p\n",
+            "cyclic mapping",
+        ),
+        # Explicit YAML scalar tags are rejected fail-closed.
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    fragment_end_bias: !!bool true\n", 1,
+            ),
+            "explicit YAML scalar tags",
         ),
     ]
     for content, expected in invalid_custom:

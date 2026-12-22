@@ -272,30 +272,52 @@ Useful per-sample branches:
   is checked by a conservative Varlociraptor preflight and copied verbatim to
   `results/scenarios/<group_name>.yaml`; Varlociraptor itself remains the
   canonical runtime parser. The preflight validates YAML syntax, the Scenario/
-  Sample/Species/Contamination schema, event/expression formulas, VAF universe
-  strings/maps, inheritance variants, u32 ploidy values and duplicate keys.
-  Top-level keys are limited to `expressions`, `events`, `samples` and
-  `species`; unknown fields, YAML merge keys (`<<`), UTF-8 BOMs and duplicate
+  Sample/Species/Contamination schema, event/expression formulas against the
+  `formula.pest` grammar (including the literal `l2fc(` prefix, with no inline
+  whitespace/comment before `(`), VAF universe strings/maps, inheritance
+  variants, u32 ploidy values and duplicate keys. Formula parsing is linear in
+  input size and rejects nesting deeper than 128 with a clean error. Top-level
+  keys are limited to `expressions`, `events`, `samples` and `species`;
+  unknown fields, YAML merge keys (`<<`), UTF-8 BOMs and duplicate
   fields/keys are rejected because yaml-rust 0.4.5 / serde_yaml 0.8 do not
   skip BOMs or apply merge keys, deserialize into `deny_unknown_fields`
   structs, and reject duplicate struct fields. Explicit `null` is accepted for
   optional fields (`contamination`, `universe`, `ploidy`, `inheritance`,
-  `sex`, `species`, rates). Inline anchors/aliases, multi-line flow mappings,
-  comments and document markers remain accepted; malformed YAML and complex
-  non-scalar keys are rejected with clean validation errors. Sample and event keys must be YAML strings:
-  sample keys must be exactly `sample_alias` and `normal` (quote
-  numeric/keyword aliases such as `"123"` or `"true"`), and the six upstream
-  default events (`somatic_tumor_low`, `somatic_tumor_medium`,
-  `somatic_tumor_high`, `somatic_normal`, `germline_hom`, `germline_het`) are
-  required because the variant/fusion table and MAF retain lists are fixed to
-  them; `sample_purity` is still validated in `[0, 1]` even when a custom file
-  is supplied. With the empty default, the scenario is rendered from
-  `sample_alias` and `sample_purity` (the upstream `config/scenario.yaml`
-  template), quoting generated sample keys whenever needed to stay a YAML
-  string. A reference rendering for the default values is kept at
-  `resources/scenarios/SRR702070_group.yaml`. The renderer script and the
-  configured custom file are declared rule inputs (`input` + `expand_inputs`),
-  so editing either invalidates and reruns `calling::render_scenario` without
+  `sex`, `species`, rates).
+  Scalar forms follow serde_yaml 0.8.26 rather than PyYAML's YAML 1.1
+  coercions: plain lowercase `true`/`false` are the only booleans (quoted
+  `"true"`, `True`, `yes`, `on`/`off` are rejected where a boolean is
+  expected), numbers/ploidy reject quoted strings and YAML 1.1 spellings
+  (`02`, `1_0`) while accepting YAML 1.2 `0x`/`0o`/`0b` integers and
+  `.inf`/`.nan` floats, and `resolution` must parse as a Rust `f64` string
+  (so `" 0.01 "` and `"0_01e-1"` are rejected). Explicit YAML scalar tags
+  (`!!str`, `!!bool`, ...) are rejected fail-closed. Shared inline
+  anchors/aliases, multi-line flow mappings, comments and document markers
+  remain accepted; cyclic mappings, malformed YAML and complex non-scalar keys
+  are rejected with clean validation errors. Deliberate fail-closed
+  restrictions beyond serde_yaml are documented here: sample/event keys must
+  resolve as strings, formula identifiers cannot contain embedded spaces,
+  inheritance payloads must be complete without extra fields or empty names
+  (sample-name fields must be string scalars), structs must use mapping form
+  (e.g. `species: []` is rejected), contamination `by` must be a non-empty
+  name and `fraction` finite in `[0, 1]`, and duplicate map keys are rejected.
+  Sample and event keys must be YAML strings: sample keys must be exactly
+  `sample_alias` and `normal` (quote numeric/keyword aliases such as `"123"`
+  or `"true"`), and the six upstream default events (`somatic_tumor_low`,
+  `somatic_tumor_medium`, `somatic_tumor_high`, `somatic_normal`,
+  `germline_hom`, `germline_het`) are required because the variant/fusion
+  table and MAF retain lists are fixed to them; `sample_purity` is still
+  validated in `[0, 1]` even when a custom file is supplied. Rejecting an
+  unquoted numeric/boolean sample or event key is a port constraint:
+  serde_yaml's direct `deserialize_str` would coerce such a key to a string,
+  while the port requires an unambiguous string key. With the empty default,
+  the scenario is rendered from `sample_alias` and `sample_purity` (the
+  upstream `config/scenario.yaml` template), quoting generated sample keys
+  whenever needed to stay a YAML string. A reference rendering for the default
+  values is kept at `resources/scenarios/SRR702070_group.yaml`. The renderer
+  script and the configured custom file are declared rule inputs (`input` +
+  `expand_inputs`), so editing either invalidates and reruns
+  `calling::render_scenario` without
   `--rerun`; no empty input path is declared (when `scenario_file` is empty
   the engine logs an advisory for the inactive `expand_inputs` pattern).
   `scenario_file` is passed via a rule envvar with `--scenario-file=VALUE`, so
@@ -320,7 +342,7 @@ paths are driven by the `[config]` keys below.
 | `sample_alias` | `tumor` | sample alias in the scenario, VCF sample columns, report tables and MAF |
 | `sample_platform` | `ILLUMINA` | sequencing platform written to read-group `PL` fields and sample metadata; upstream enum (`CAPILLARY`, `LS454`, `ILLUMINA`, `SOLID`, `HELICOS`, `IONTORRENT`, `ONT`, `PACBIO`) plus port extensions `DNBSEQ`/`MGI` |
 | `sample_purity` | `1.0` | tumor purity in `[0, 1]`; scenario contamination fraction = `1.0 - purity` |
-| `scenario_file` | `""` | optional hand-authored scenario YAML conservatively preflight-validated (YAML/schema, top keys `expressions`/`events`/`samples`/`species`, formulas/universes, inheritance/ploidy, duplicate keys; no BOM/merge keys/unknown fields) and copied verbatim to `results/scenarios/{group_name}.yaml`; Varlociraptor remains canonical runtime parser; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
+| `scenario_file` | `""` | optional hand-authored scenario YAML conservatively preflight-validated (YAML/schema, top keys `expressions`/`events`/`samples`/`species`, raw serde_yaml-style scalar forms, formulas/universes, inheritance/ploidy, shared aliases, duplicate keys; no BOM/merge keys/unknown fields/explicit scalar tags/cyclic aliases) and copied verbatim to `results/scenarios/{group_name}.yaml`; Varlociraptor remains canonical runtime parser; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
 | `skip_ref_downloads` | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
 | `skip_pangenome_autoindex` | `false` | `true` skips `ref::pangenome_autoindex`; the five Giraffe index files must be staged at the declared `resources/pangenome.homo_sapiens.GRCh38.*` paths |
 | `delly_excluded_regions` | `""` | local copy of delly's excluded-regions BED; empty downloads the file pinned to commit `c985b9fc…`; a local path copies to `results/regions/human.hg38.delly_excluded.bed` without network |

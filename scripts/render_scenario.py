@@ -28,13 +28,31 @@ default scenario stays byte-identical.
 Conservative Varlociraptor preflight: top-level keys are restricted to
 `expressions`, `events`, `samples` and `species`; sample/species/contamination
 mappings reject unknown fields; event/expression formulas and VAF universe
-strings/maps are checked against Varlociraptor's formula grammar; inheritance
-variants and u32 ploidy values are validated; duplicate keys/fields are
-rejected; UTF-8 BOM and YAML merge keys (`<<`) are rejected because yaml-rust
-0.4.5 / serde_yaml 0.8 do not support them; explicit null is accepted for
-optional fields. Inline anchors, aliases, multi-line flow mappings and comments
-remain supported. This is a fail-closed preflight, not a full reimplementation
-of Varlociraptor's parser or runtime semantics; Varlociraptor remains canonical.
+strings/maps are checked against Varlociraptor's formula.pest grammar (including
+the literal `l2fc(` prefix, no inline whitespace before `(`); formula parsing is
+linear in input size with a maximum nesting depth of 128. Inheritance variants
+and u32 ploidy values are validated; duplicate keys/fields are rejected; UTF-8
+BOM and YAML merge keys (`<<`) are rejected because yaml-rust 0.4.5 / serde_yaml
+0.8 do not support them; explicit null is accepted for optional fields only.
+
+Scalar checking uses a raw-lexeme YAML loader (not PyYAML SafeLoader coercions):
+plain/quoted/block style is preserved and scalar acceptance mirrors serde_yaml
+0.8.26 for the modeled fields, so plain lowercase `true`/`false` are the only
+booleans, quoted `"true"`/`"0.01"` are rejected where serde expects bool/f64/u32,
+YAML 1.1 spellings (`True`, `yes`, `on`, octal `02`, `1_0`) are not accepted,
+YAML 1.2 `0x`/`0o`/`0b` integers and `.inf`/`.nan` floats follow serde_yaml,
+and resolution strings must parse with Rust f64 syntax (no spaces/underscores).
+Explicit YAML scalar tags (`!!str`, `!!bool`, ...) are rejected fail-closed.
+Shared anchors/aliases are accepted; cyclic mappings are rejected. Multi-line
+flow mappings, comments, document markers and the shipped default render stay
+supported. Deliberate fail-closed restrictions beyond serde_yaml (sample/event
+keys must be strings, formula identifiers have no embedded spaces, inheritance
+payloads must be complete without extra fields or empty names and with string
+sample-name fields, struct fields must use mapping form, contamination.by must
+be a non-empty name and fraction finite in [0, 1], and duplicate map keys are
+rejected) are documented in README. This is a
+conservative preflight, not a full reimplementation of Varlociraptor's parser
+or runtime semantics; Varlociraptor remains canonical.
 
 PyYAML (`python3-yaml` / `pyyaml`) is required for scenario validation on every
 calling::render_scenario run (both the generated default and custom files).
@@ -43,6 +61,7 @@ calling::render_scenario run (both the generated default and custom files).
 import argparse
 import collections.abc
 import json
+import math
 import pathlib
 import re
 import sys
@@ -102,13 +121,89 @@ SPECIES_KEYS = {
 VARIANT_FRACTION_KEYS = {"indel", "mnv", "sv"}
 
 
-class _NoMergeSafeLoader(yaml.SafeLoader if yaml is not None else object):
-    """SafeLoader without implicit YAML merge-key flattening.
+class _RawScalar:
+    """Raw YAML scalar lexeme + style/tag, before YAML 1.1/1.2 coercion."""
 
-    Varlociraptor's serde_yaml 0.8 / yaml-rust 0.4.5 does not apply merge keys;
-    keeping ``<<`` as a literal mapping key lets validation reject it instead
-    of silently accepting a mapping Varlociraptor will misparse.
+    __slots__ = ("text", "plain", "tag", "style")
+
+    def __init__(self, text, style, tag):
+        self.text = text
+        self.plain = style is None
+        self.style = style
+        self.tag = tag
+
+    def __repr__(self):
+        return f"_RawScalar({self.text!r}, plain={self.plain})"
+
+
+class _Key(str):
+    """Scalar mapping key carrying whether its YAML form was plain."""
+
+    def __new__(cls, text, plain, tag):
+        obj = str.__new__(cls, text)
+        obj.plain = plain
+        obj.tag = tag
+        return obj
+
+
+class _RawScenarioLoader(yaml.BaseLoader if yaml is not None else object):
+    """BaseLoader that preserves raw scalar lexemes and rejects bad mappings.
+
+    PyYAML's SafeLoader applies YAML 1.1 coercions (yes/on -> bool, 02 -> octal
+    int, 1_0 -> int) that serde_yaml 0.8 does not apply the same way. This
+    loader keeps every scalar as a raw lexeme plus plain/quoted style so the
+    preflight can mirror serde_yaml scalar semantics. It also disables YAML
+    merge-key flattening, rejects duplicate mapping keys/struct fields and
+    complex non-scalar keys with clean ConstructorErrors.
     """
+
+    def compose_scalar_node(self, anchor):
+        """Reject explicit YAML scalar tags (!!str/!!bool/!!float/...).
+
+        The conservative preflight models default YAML scalar resolution
+        (plain vs quoted/block); explicit tags change serde_yaml dispatch, so
+        rejecting them avoids silently accepting an upstream-invalid tagged
+        scalar while keeping behavior fail-closed.
+        """
+        event = self.get_event()
+        if event.tag is not None:
+            raise yaml.composer.ComposerError(
+                "while composing a scalar node", event.start_mark,
+                "explicit YAML scalar tags (!!...) are not supported by the "
+                "conservative scenario preflight; remove the tag and use a "
+                "plain or quoted scalar",
+                event.start_mark,
+            )
+        tag = self.resolve(yaml.ScalarNode, event.value, event.implicit)
+        node = yaml.ScalarNode(
+            tag, event.value, event.start_mark, event.end_mark, style=event.style
+        )
+        if anchor is not None:
+            self.anchors[anchor] = node
+        return node
+
+    def construct_scalar(self, node):
+        if not isinstance(node, yaml.ScalarNode):
+            raise yaml.constructor.ConstructorError(
+                None, None, f"expected a scalar node, but found {node.id}", node.start_mark
+            )
+        return _RawScalar(node.value, node.style, node.tag)
+
+    def construct_raw_sequence(self, node):
+        """Generator-based sequence constructor so aliases may be cyclic."""
+        if not isinstance(node, yaml.SequenceNode):
+            raise yaml.constructor.ConstructorError(
+                None, None, f"expected a sequence node, but found {node.id}", node.start_mark
+            )
+        data = []
+        yield data
+        data.extend(self.construct_sequence(node))
+
+    def construct_raw_mapping(self, node):
+        """Generator-based mapping constructor so aliases may be cyclic."""
+        data = {}
+        yield data
+        data.update(self.construct_mapping(node))
 
     def construct_mapping(self, node, deep=False):
         if not isinstance(node, yaml.MappingNode):
@@ -117,31 +212,35 @@ class _NoMergeSafeLoader(yaml.SafeLoader if yaml is not None else object):
             )
         mapping = {}
         for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if not isinstance(key, collections.abc.Hashable):
+            raw_key = self.construct_object(key_node, deep=deep)
+            if isinstance(raw_key, _RawScalar):
+                key = _Key(raw_key.text, raw_key.plain, raw_key.tag)
+            elif isinstance(raw_key, str):
+                key = raw_key
+            else:
                 raise yaml.constructor.ConstructorError(
                     "while constructing a mapping", node.start_mark,
-                    f"complex mapping key of type {type(key).__name__} is not supported "
+                    f"complex mapping key of type {type(raw_key).__name__} is not supported "
                     "(scalar keys only)",
                     key_node.start_mark,
                 )
             if key in mapping:
                 raise yaml.constructor.ConstructorError(
                     "while constructing a mapping", node.start_mark,
-                    f"duplicate key {key!r} (duplicate struct fields are rejected by "
+                    f"duplicate key {str(key)!r} (duplicate struct fields are rejected by "
                     "Varlociraptor's serde structs)",
                     key_node.start_mark,
                 )
-            value = self.construct_object(value_node, deep=deep)
-            mapping[key] = value
+            mapping[key] = self.construct_object(value_node, deep=deep)
         return mapping
 
 
-if yaml is not None:
-    # Preserve YAML merge keys as literal '<<' entries so _reject_merge_keys can
-    # report them with an actionable Varlociraptor-parity error.
-    _NoMergeSafeLoader.add_constructor(
-        "tag:yaml.org,2002:merge", lambda loader, node: "<<"
+if yaml is not None:  # pragma: no branch - module imports yaml in normal runs
+    _RawScenarioLoader.add_constructor(
+        "tag:yaml.org,2002:seq", _RawScenarioLoader.construct_raw_sequence
+    )
+    _RawScenarioLoader.add_constructor(
+        "tag:yaml.org,2002:map", _RawScenarioLoader.construct_raw_mapping
     )
 
 
@@ -204,8 +303,149 @@ def render(group, alias, purity):
     )
 
 
-def _is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+_RUST_FLOAT_RE = re.compile(r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
+_ASCII_INT_RE = re.compile(r"^[+-]?[0-9]+$")
+_HEX_DIGITS_RE = re.compile(r"^[0-9a-fA-F]+$")
+_OCT_DIGITS_RE = re.compile(r"^[0-7]+$")
+_BIN_DIGITS_RE = re.compile(r"^[01]+$")
+
+
+def _yaml_kind(value):
+    if isinstance(value, dict):
+        return "mapping"
+    if isinstance(value, list):
+        return "sequence"
+    if isinstance(value, _RawScalar):
+        return "scalar"
+    return type(value).__name__
+
+
+def _resolve_plain_scalar(text):
+    """Mirror serde_yaml 0.8.26 visit_untagged_str for a plain scalar.
+
+    Returns (kind, value): kind is one of null/bool/int/float/inf/nan/str.
+    Explicitly quoted or block scalars are strings before this resolver.
+    """
+    if text in ("~", "null"):
+        return "null", None
+    if text == "true":
+        return "bool", True
+    if text == "false":
+        return "bool", False
+    for prefix, base, digit_re in (
+        ("0x", 16, _HEX_DIGITS_RE),
+        ("0o", 8, _OCT_DIGITS_RE),
+        ("0b", 2, _BIN_DIGITS_RE),
+    ):
+        for sign, negative in (("", False), ("+", False), ("-", True)):
+            if text.startswith(sign + prefix):
+                digits = text[len(sign + prefix):]
+                if digits and digit_re.fullmatch(digits):
+                    number = int(digits, base)
+                    if negative:
+                        number = -number
+                        if -(1 << 63) <= number <= (1 << 63) - 1:
+                            return "int", number
+                    elif number <= (1 << 64) - 1:
+                        return "int", number
+                break
+    unsigned_digits = text.lstrip("+-")
+    if (len(unsigned_digits) > 1 and unsigned_digits.startswith("0")
+            and all("0" <= char <= "9" for char in unsigned_digits)):
+        # Leading-zero decimal numerals are strings in YAML 1.2 / serde_yaml.
+        return "str", text
+    if _ASCII_INT_RE.fullmatch(text):
+        number = int(text)
+        if 0 <= number <= (1 << 64) - 1 or -(1 << 63) <= number < 0:
+            return "int", number
+        if 0 <= number <= (1 << 128) - 1 or -(1 << 127) <= number < 0:
+            return "int", number
+        # Beyond i128/u128 serde_yaml falls through to f64 parsing.
+    if text.lstrip("+") in (".inf", ".Inf", ".INF"):
+        return "inf", float("inf")
+    if text in ("-.inf", "-.Inf", "-.INF"):
+        return "inf", float("-inf")
+    if text in (".nan", ".NaN", ".NAN"):
+        return "nan", float("nan")
+    if _RUST_FLOAT_RE.fullmatch(text):
+        value = float(text)
+        if math.isfinite(value):
+            return "float", value
+    return "str", text
+
+
+def _raw_is_serde_string(value):
+    if isinstance(value, _Key):
+        return True if not value.plain else _resolve_plain_scalar(str(value))[0] == "str"
+    if not isinstance(value, _RawScalar):
+        return False
+    if not value.plain:
+        return True
+    return _resolve_plain_scalar(value.text)[0] == "str"
+
+
+def _key_is_serde_string(key):
+    return isinstance(key, str) and _raw_is_serde_string(key)
+
+
+def _is_option_null(value):
+    # serde_yaml deserialize_option: only a plain scalar exactly ~ or null is
+    # None; quoted "null"/"~" is Some(string) and must type-check normally.
+    return (isinstance(value, _RawScalar) and value.plain
+            and value.text in ("~", "null"))
+
+
+def _raw_boolean(value, path):
+    if (not isinstance(value, _RawScalar) or not value.plain
+            or value.text not in ("true", "false")):
+        raise MetadataError(
+            f"scenario YAML {path} must be a plain YAML boolean true/false "
+            "(serde_yaml rejects quoted/True/yes/on spellings)"
+        )
+    return value.text == "true"
+
+
+def _raw_f64(value, path):
+    if not isinstance(value, _RawScalar):
+        raise MetadataError(f"scenario YAML {path} must be a number, got {_yaml_kind(value)}")
+    if not value.plain:
+        raise MetadataError(
+            f"scenario YAML {path} must be an unquoted YAML number "
+            "(serde_yaml does not parse quoted strings as f64)"
+        )
+    kind, number = _resolve_plain_scalar(value.text)
+    if kind == "int":
+        return float(number)
+    if kind in ("float", "inf", "nan"):
+        return number
+    raise MetadataError(
+        f"scenario YAML {path} must be a valid YAML number "
+        f"(serde_yaml scalar form), got {value.text!r}"
+    )
+
+
+def _raw_u32(value, path):
+    if not isinstance(value, _RawScalar):
+        raise MetadataError(
+            f"scenario YAML {path} must be an unsigned 32-bit integer, "
+            f"got {_yaml_kind(value)}"
+        )
+    if not value.plain:
+        raise MetadataError(
+            f"scenario YAML {path} must be an unquoted unsigned 32-bit integer "
+            "(serde_yaml does not parse quoted strings as u32)"
+        )
+    kind, number = _resolve_plain_scalar(value.text)
+    if kind != "int":
+        raise MetadataError(
+            f"scenario YAML {path} must be an unsigned 32-bit integer "
+            f"(serde_yaml scalar form), got {value.text!r}"
+        )
+    if not 0 <= number <= 4294967295:
+        raise MetadataError(
+            f"scenario YAML {path} must be in [0, 4294967295], got {value.text!r}"
+        )
+    return number
 
 
 def _reject_merge_keys(value, path="scenario", seen=None):
@@ -217,7 +457,9 @@ def _reject_merge_keys(value, path="scenario", seen=None):
         seen.add(id(value))
     if isinstance(value, dict):
         for key, child in value.items():
-            if key == "<<":
+            is_plain_merge = (key == "<<" and
+                              (not isinstance(key, _Key) or key.plain))
+            if is_plain_merge:
                 raise MetadataError(
                     "scenario YAML merge key ('<<') at "
                     f"{path} is not supported: Varlociraptor's serde_yaml 0.8 "
@@ -240,14 +482,20 @@ class _GrammarError(ValueError):
     pass
 
 
+MAX_FORMULA_DEPTH = 128
+
+
 class _ScenarioGrammarParser:
-    """Small recursive-descent parser for Varlociraptor's formula.pest grammar.
+    """Linear-time parser for Varlociraptor's formula.pest grammar.
 
     Covers the `formula` and `universe` rules (sample:vaf/range/set, variant
     IUPAC>A substitutions, $expression, comparisons, l2fc, true/false,
     conjunctions/disjunctions/negations and parenthesized subformulas).
-    This is a conservative preflight check; Varlociraptor's pest parser remains
-    the canonical runtime parser.
+    Parenthesized expressions are parsed once rather than through the three
+    overlapping pest alternatives, so deeply nested formulas stay linear;
+    nesting is bounded by MAX_FORMULA_DEPTH with a clean error. This is a
+    conservative preflight check; Varlociraptor's pest parser remains the
+    canonical runtime parser.
     """
 
     def __init__(self, text):
@@ -319,24 +567,22 @@ class _ScenarioGrammarParser:
         self._expect_char("}")
 
     def _vafdef(self):
-        return self._choice([self._vaf, self._vafrange, self._vafset])
-
-    def _choice(self, methods):
-        start = self.pos
-        last_error = None
-        for method in methods:
-            self.pos = start
-            try:
-                return method()
-            except _GrammarError as exc:
-                last_error = exc
-        self.pos = start
-        raise last_error or _GrammarError("no alternative matched")
+        self._skip()
+        if self.pos < self.length and self.text[self.pos] in "[]":
+            return self._vafrange()
+        if self.pos < self.length and self.text[self.pos] == "{":
+            return self._vafset()
+        return self._vaf()
 
     def _sample_vafdef(self):
         self._identifier()
         self._expect_char(":")
-        return self._choice([self._vaf, self._vafrange, self._vafset])
+        self._skip()
+        if self.pos < self.length and self.text[self.pos] in "[]":
+            return self._vafrange()
+        if self.pos < self.length and self.text[self.pos] == "{":
+            return self._vafset()
+        return self._vaf()
 
     def _variant(self):
         self._skip()
@@ -368,11 +614,12 @@ class _ScenarioGrammarParser:
 
     def _lfc(self):
         self._skip()
-        word = "l2fc"
-        if not self.text.startswith(word, self.pos):
-            raise _GrammarError("expected l2fc")
-        self.pos += len(word)
-        self._expect_char("(")
+        # formula.pest: lfc = { "l2fc(" ~ identifier ~ "," ~ identifier ~
+        # ")" ~ cmp_ops ~ number }. The literal "l2fc(" admits no inline
+        # whitespace/comment between l2fc and '('.
+        if not self.text.startswith("l2fc(", self.pos):
+            raise _GrammarError("expected literal 'l2fc('")
+        self.pos += len("l2fc(")
         self._identifier()
         self._expect_char(",")
         self._identifier()
@@ -380,14 +627,70 @@ class _ScenarioGrammarParser:
         self._compare_op()
         self._match_regex(_NUMBER_TOKEN_RE)
 
-    def _parenthesized(self, method):
-        self._expect_char("(")
-        method()
-        self._expect_char(")")
+    def _simple_subformula(self):
+        """variant | sample_vafdef | expression | cmp | lfc (linear)."""
+        start = self.pos
+        last_error = None
+        for method in (
+            self._variant,
+            self._sample_vafdef,
+            self._expression,
+            self._compare,
+            self._lfc,
+        ):
+            self.pos = start
+            try:
+                method()
+                return "simple"
+            except _GrammarError as exc:
+                last_error = exc
+        self.pos = start
+        raise _GrammarError(str(last_error) if last_error else "expected a formula term")
 
-    def _negation(self):
-        self._expect_char("!")
-        self._subformula()
+    def _subformula(self, depth=0):
+        if depth > MAX_FORMULA_DEPTH:
+            raise _GrammarError(
+                f"formula nesting exceeds maximum depth {MAX_FORMULA_DEPTH}"
+            )
+        self._skip()
+        if self.pos >= self.length:
+            raise _GrammarError("expected a subformula")
+        char = self.text[self.pos]
+        if char == "(":
+            return self._parenthesized(depth)
+        if char == "!":
+            self.pos += 1
+            self._subformula(depth + 1)
+            return "negation"
+        return self._simple_subformula()
+
+    def _parenthesized(self, depth):
+        self.pos += 1  # '('
+        self._skip()
+        if self.pos >= self.length or self.text[self.pos] == ")":
+            raise _GrammarError("empty parenthesized subformula")
+        self._subformula(depth + 1)
+        self._skip()
+        if self.pos < self.length and self.text[self.pos] == ")":
+            self.pos += 1
+            return "paren"
+        if self.pos >= self.length or self.text[self.pos] not in "&|":
+            raise _GrammarError("expected ')' or '&'/'|' inside parentheses")
+        operator = self.text[self.pos]
+        self.pos += 1
+        self._subformula(depth + 1)
+        while True:
+            self._skip()
+            if self.pos < self.length and self.text[self.pos] == operator:
+                self.pos += 1
+                self._subformula(depth + 1)
+            else:
+                break
+        self._skip()
+        if self.pos >= self.length or self.text[self.pos] != ")":
+            raise _GrammarError(f"expected ')' after {operator!r} subformula")
+        self.pos += 1
+        return "paren"
 
     def _literal(self, word):
         self._skip()
@@ -396,59 +699,45 @@ class _ScenarioGrammarParser:
             return
         raise _GrammarError(f"expected {word}")
 
-    def _conjunction(self):
-        self._subformula()
-        self._expect_char("&")
-        self._subformula()
-        while True:
-            save = self.pos
-            try:
-                self._expect_char("&")
-                self._subformula()
-            except _GrammarError:
-                self.pos = save
-                break
-
-    def _disjunction(self):
-        self._subformula()
-        self._expect_char("|")
-        self._subformula()
-        while True:
-            save = self.pos
-            try:
-                self._expect_char("|")
-                self._subformula()
-            except _GrammarError:
-                self.pos = save
-                break
-
-    def _subformula(self):
-        return self._choice([
-            self._variant,
-            self._sample_vafdef,
-            lambda: self._parenthesized(self._conjunction),
-            lambda: self._parenthesized(self._disjunction),
-            self._negation,
-            self._expression,
-            self._compare,
-            self._lfc,
-            lambda: self._parenthesized(self._subformula),
-        ])
-
     def parse_formula(self):
         self._skip()
-        self._choice([
-            self._conjunction,
-            self._disjunction,
-            self._negation,
-            self._sample_vafdef,
-            self._variant,
-            self._expression,
-            self._compare,
-            self._lfc,
-            lambda: self._literal("false"),
-            lambda: self._literal("true"),
-        ])
+        if self.pos >= self.length:
+            raise _GrammarError("empty formula")
+        start = self.pos
+        try:
+            kind = self._subformula(0)
+        except _GrammarError as subformula_error:
+            # Top-level false/true literals are not valid subformulas.
+            for word in ("false", "true"):
+                self.pos = start
+                try:
+                    self._literal(word)
+                except _GrammarError:
+                    continue
+                self._skip()
+                if self.pos != self.length:
+                    raise _GrammarError(
+                        f"unexpected trailing text at {self.pos}"
+                    ) from None
+                return
+            raise subformula_error from None
+        self._skip()
+        if self.pos < self.length and self.text[self.pos] in "&|":
+            operator = self.text[self.pos]
+            self.pos += 1
+            self._subformula(1)
+            while True:
+                self._skip()
+                if self.pos < self.length and self.text[self.pos] == operator:
+                    self.pos += 1
+                    self._subformula(1)
+                else:
+                    break
+        elif kind == "paren":
+            raise _GrammarError(
+                "a parenthesized subformula must be combined with '&' or '|' "
+                "at the top level"
+            )
         self._skip()
         if self.pos != self.length:
             raise _GrammarError(f"unexpected trailing text at {self.pos}")
@@ -492,70 +781,92 @@ def _validate_universe_string(text, path):
 
 
 def _validate_universe_value(value, path):
-    if value is None:
+    if _is_option_null(value):
         return
-    if isinstance(value, str):
-        _validate_universe_string(value, path)
+    if isinstance(value, _RawScalar):
+        if not _raw_is_serde_string(value):
+            raise MetadataError(
+                f"scenario YAML {path} must be a VAF universe string or contig mapping "
+                "(serde_yaml treats an unquoted numeric/boolean scalar as non-string)"
+            )
+        _validate_universe_string(value.text, path)
         return
     if isinstance(value, dict):
         if not value:
             return
         for key, child in value.items():
-            if not isinstance(key, str):
+            if not _key_is_serde_string(key):
                 raise MetadataError(f"scenario YAML {path} contig keys must be strings")
-            if not isinstance(child, str):
+            if not isinstance(child, _RawScalar) or not _raw_is_serde_string(child):
                 raise MetadataError(
                     f"scenario YAML {path}.{key} must be a VAF universe string, "
-                    f"got {type(child).__name__}"
+                    f"got {_yaml_kind(child)}"
                 )
-            _validate_universe_string(child, f"{path}.{key}")
+            _validate_universe_string(child.text, f"{path}.{key}")
         return
     raise MetadataError(
         f"scenario YAML {path} must be a VAF universe string or contig mapping"
     )
 
 
-def _validate_u32(value, path):
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise MetadataError(f"scenario YAML {path} must be an unsigned 32-bit integer, got {value!r}")
-    if not 0 <= value <= 4294967295:
-        raise MetadataError(f"scenario YAML {path} must be in [0, 4294967295], got {value!r}")
+def _validate_resolution(value, path):
+    if not isinstance(value, _RawScalar):
+        raise MetadataError(
+            f"scenario YAML {path} must be a number in (0, 1), got {_yaml_kind(value)}"
+        )
+    text = value.text
+    if not _RUST_FLOAT_RE.fullmatch(text):
+        raise MetadataError(
+            f"scenario YAML {path} must be a number in (0, 1) using Rust f64 "
+            f"syntax (no spaces/underscores), got {text!r}"
+        )
+    number = float(text)
+    if not 0.0 < number < 1.0:
+        raise MetadataError(f"scenario YAML {path} must be in (0, 1), got {text!r}")
+    return number
+
+
+def _validate_ploidy(value, path, ancestors=None):
+    if ancestors is None:
+        ancestors = set()
+    if isinstance(value, dict):
+        if id(value) in ancestors:
+            raise MetadataError(f"scenario YAML {path} contains a cyclic mapping")
+        ancestors.add(id(value))
+        try:
+            for key, child in value.items():
+                if not _key_is_serde_string(key):
+                    raise MetadataError(f"scenario YAML {path} contig keys must be strings")
+                _raw_u32(child, f"{path}.{key}")
+        finally:
+            ancestors.discard(id(value))
+        return value
+    _raw_u32(value, path)
     return value
 
 
-def _validate_ploidy(value, path, seen=None):
-    if seen is None:
-        seen = set()
+def _validate_sex_ploidy(value, path, ancestors=None):
+    if ancestors is None:
+        ancestors = set()
     if isinstance(value, dict):
-        if id(value) in seen:
+        if id(value) in ancestors:
             raise MetadataError(f"scenario YAML {path} contains a cyclic mapping")
-        seen.add(id(value))
-        for key, child in value.items():
-            if not isinstance(key, str):
-                raise MetadataError(f"scenario YAML {path} contig keys must be strings")
-            _validate_u32(child, f"{path}.{key}")
-        return
-    _validate_u32(value, path)
-
-
-def _validate_sex_ploidy(value, path, seen=None):
-    if seen is None:
-        seen = set()
-    if isinstance(value, dict):
-        if id(value) in seen:
-            raise MetadataError(f"scenario YAML {path} contains a cyclic mapping")
-        seen.add(id(value))
-        if not value:
-            return
-        for key, child in value.items():
-            if not isinstance(key, str):
-                raise MetadataError(f"scenario YAML {path} keys must be strings")
-            if isinstance(child, dict):
-                _validate_ploidy(child, f"{path}.{key}", seen)
-            else:
-                _validate_u32(child, f"{path}.{key}")
-        return
-    _validate_u32(value, path)
+        ancestors.add(id(value))
+        try:
+            if not value:
+                return value
+            for key, child in value.items():
+                if not _key_is_serde_string(key):
+                    raise MetadataError(f"scenario YAML {path} keys must be strings")
+                if isinstance(child, dict):
+                    _validate_ploidy(child, f"{path}.{key}", ancestors)
+                else:
+                    _raw_u32(child, f"{path}.{key}")
+        finally:
+            ancestors.discard(id(value))
+        return value
+    _raw_u32(value, path)
+    return value
 
 
 def _validate_inheritance(value, path):
@@ -589,35 +900,42 @@ def _validate_inheritance(value, path):
         )
     if variant == "mendelian":
         parents = payload["from"]
-        if not (isinstance(parents, list) and len(parents) == 2
-                and all(isinstance(parent, str) and parent for parent in parents)):
+        if not isinstance(parents, list) or len(parents) != 2:
             raise MetadataError(
-                f"scenario YAML {path}.mendelian.from must be a two-element list of sample names"
+                f"scenario YAML {path}.mendelian.from must be a two-element list "
+                "of sample names"
             )
+        for parent in parents:
+            if (not isinstance(parent, _RawScalar) or not _raw_is_serde_string(parent)
+                    or not parent.text):
+                raise MetadataError(
+                    f"scenario YAML {path}.mendelian.from must contain sample name strings"
+                )
     else:
-        if not isinstance(payload["from"], str) or not payload["from"]:
-            raise MetadataError(f"scenario YAML {path}.{variant}.from must be a sample name string")
-    if variant == "clonal" and not isinstance(payload["somatic"], bool):
-        raise MetadataError(f"scenario YAML {path}.clonal.somatic must be a boolean")
+        parent = payload["from"]
+        if (not isinstance(parent, _RawScalar) or not _raw_is_serde_string(parent)
+                or not parent.text):
+            raise MetadataError(
+                f"scenario YAML {path}.{variant}.from must be a sample name string"
+            )
+    if variant == "clonal":
+        _raw_boolean(payload["somatic"], f"{path}.clonal.somatic")
 
 
 def _formula_text(value, path):
-    """Validate a Formula field against Varlociraptor's formula grammar."""
-    if isinstance(value, str):
-        return _validate_formula_string(value, path)
-    if isinstance(value, bool):
-        text = "true" if value else "false"
-        return _validate_formula_string(text, path)
-    if _is_number(value):
-        text = str(value)
-        return _validate_formula_string(text, path)
-    raise MetadataError(f"scenario YAML {path} must be a formula string, got {type(value).__name__}")
+    """Validate a raw YAML scalar Formula against Varlociraptor's grammar."""
+    if not isinstance(value, _RawScalar):
+        raise MetadataError(
+            f"scenario YAML {path} must be a formula string, got {_yaml_kind(value)}"
+        )
+    return _validate_formula_string(value.text, path)
 
 
 def _validate_sample(sample_name, sample):
     if not isinstance(sample, dict):
         raise MetadataError(
-            f"scenario YAML sample {sample_name!r} must be a mapping, got {type(sample).__name__}"
+            f"scenario YAML sample {sample_name!r} must be a mapping, "
+            f"got {_yaml_kind(sample)}"
         )
     unknown = sorted(str(key) for key in sample if key not in SAMPLE_KEYS)
     if unknown:
@@ -627,7 +945,7 @@ def _validate_sample(sample_name, sample):
             + "; allowed fields: " + ", ".join(sorted(SAMPLE_KEYS))
         )
     base_path = f"samples.{sample_name}"
-    if sample.get("contamination") is not None:
+    if "contamination" in sample and not _is_option_null(sample["contamination"]):
         contamination = sample["contamination"]
         if not isinstance(contamination, dict):
             raise MetadataError(
@@ -643,53 +961,41 @@ def _validate_sample(sample_name, sample):
             raise MetadataError(
                 f"scenario YAML {base_path}.contamination requires 'by' and 'fraction'"
             )
-        if not isinstance(contamination["by"], str) or not contamination["by"]:
+        by = contamination["by"]
+        if (not isinstance(by, _RawScalar) or not by.text
+                or (by.plain and by.text in ("~", "null"))):
             raise MetadataError(
                 f"scenario YAML {base_path}.contamination.by must be a sample name string"
             )
-        fraction = contamination["fraction"]
-        if not _is_number(fraction) or not 0.0 <= fraction <= 1.0:
+        fraction = _raw_f64(contamination["fraction"], f"{base_path}.contamination.fraction")
+        if not math.isfinite(fraction) or not 0.0 <= fraction <= 1.0:
             raise MetadataError(
-                f"scenario YAML {base_path}.contamination.fraction must be a number in [0, 1]"
+                f"scenario YAML {base_path}.contamination.fraction must be a finite "
+                "number in [0, 1]"
             )
     if "resolution" in sample:
-        resolution = sample["resolution"]
-        if isinstance(resolution, str):
-            try:
-                resolution_value = float(resolution)
-            except ValueError:
-                raise MetadataError(
-                    f"scenario YAML {base_path}.resolution must be a number in (0, 1)"
-                ) from None
-        elif _is_number(resolution):
-            resolution_value = float(resolution)
-        else:
-            raise MetadataError(
-                f"scenario YAML {base_path}.resolution must be a number in (0, 1)"
-            )
-        if not 0.0 < resolution_value < 1.0:
-            raise MetadataError(
-                f"scenario YAML {base_path}.resolution must be in (0, 1)"
-            )
+        _validate_resolution(sample["resolution"], f"{base_path}.resolution")
     if "universe" in sample:
         _validate_universe_value(sample["universe"], f"{base_path}.universe")
     for rate_key in ("somatic-effective-mutation-rate", "germline-mutation-rate"):
-        if rate_key in sample and sample[rate_key] is not None and not _is_number(sample[rate_key]):
-            raise MetadataError(
-                f"scenario YAML {base_path}.{rate_key} must be a number or null"
-            )
-    if "ploidy" in sample and sample["ploidy"] is not None:
+        if rate_key in sample and not _is_option_null(sample[rate_key]):
+            _raw_f64(sample[rate_key], f"{base_path}.{rate_key}")
+    if "ploidy" in sample and not _is_option_null(sample["ploidy"]):
         _validate_ploidy(sample["ploidy"], f"{base_path}.ploidy")
-    if "inheritance" in sample and sample["inheritance"] is not None:
+    if "inheritance" in sample and not _is_option_null(sample["inheritance"]):
         _validate_inheritance(sample["inheritance"], f"{base_path}.inheritance")
-    if "sex" in sample and sample["sex"] is not None and not isinstance(sample["sex"], str):
-        raise MetadataError(f"scenario YAML {base_path}.sex must be a string or null")
-    if "fragment_end_bias" in sample and not isinstance(sample["fragment_end_bias"], bool):
-        raise MetadataError(f"scenario YAML {base_path}.fragment_end_bias must be a boolean")
+    if "sex" in sample and not _is_option_null(sample["sex"]):
+        if not isinstance(sample["sex"], _RawScalar) or not _raw_is_serde_string(sample["sex"]):
+            raise MetadataError(
+                f"scenario YAML {base_path}.sex must be a string or null "
+                "(serde_yaml rejects unquoted bool/number scalars)"
+            )
+    if "fragment_end_bias" in sample:
+        _raw_boolean(sample["fragment_end_bias"], f"{base_path}.fragment_end_bias")
 
 
 def _validate_species(species):
-    if species is None:
+    if _is_option_null(species):
         return
     if not isinstance(species, dict):
         raise MetadataError("scenario YAML species must be a mapping or null")
@@ -704,12 +1010,14 @@ def _validate_species(species):
         "somatic-effective-mutation-rate",
         "genome-size",
     ):
-        if key in species and species[key] is not None and not _is_number(species[key]):
-            raise MetadataError(f"scenario YAML species.{key} must be a number or null")
+        if key in species and not _is_option_null(species[key]):
+            _raw_f64(species[key], f"species.{key}")
     if "variant-fractions" in species:
         fractions = species["variant-fractions"]
         if not isinstance(fractions, dict):
-            raise MetadataError("scenario YAML species.variant-fractions must be a mapping")
+            raise MetadataError(
+                "scenario YAML species.variant-fractions must be a mapping"
+            )
         unknown = sorted(str(k) for k in fractions if k not in VARIANT_FRACTION_KEYS)
         if unknown:
             raise MetadataError(
@@ -717,26 +1025,30 @@ def _validate_species(species):
                 + ", ".join(unknown)
             )
         for key, value in fractions.items():
-            if not _is_number(value):
-                raise MetadataError(
-                    f"scenario YAML species.variant-fractions.{key} must be a number"
-                )
-    if "ploidy" in species and species["ploidy"] is not None:
+            _raw_f64(value, f"species.variant-fractions.{key}")
+    if "ploidy" in species and not _is_option_null(species["ploidy"]):
         _validate_sex_ploidy(species["ploidy"], "species.ploidy")
 
 
 def validate_scenario_text(text, alias):
     """Fail closed unless a scenario passes the conservative Varlociraptor preflight.
 
-    Uses a no-merge, duplicate-rejecting PyYAML SafeLoader: anchors/aliases,
-    comments and multi-line flow mappings are parsed as YAML, while UTF-8
-    BOMs, YAML merge keys, duplicate keys, complex keys, unknown top-level/
-    sample/species/contamination fields, malformed formulas/universes,
-    malformed inheritance/ploidy values and invalid schemas are rejected
-    before copying. Explicit null is allowed for Option fields. This is a
-    conservative preflight, not a full reimplementation of Varlociraptor's
-    serde_yaml 0.8/pest parsers; Varlociraptor remains the canonical runtime
-    parser.
+    Uses a no-merge, duplicate-rejecting raw-scalar PyYAML BaseLoader: anchors/
+    aliases, comments and multi-line flow mappings are parsed as YAML, while
+    scalar lexemes retain their plain/quoted style so the preflight can apply
+    serde_yaml 0.8.26 scalar rules (plain lowercase true/false only, YAML 1.2
+    numbers, no unquoted quoted-string coercion). UTF-8 BOMs, YAML merge keys,
+    duplicate keys, complex keys, unknown top-level/sample/species/contamination
+    fields, malformed formulas/universes, malformed inheritance/ploidy values
+    and invalid schemas are rejected before copying. Explicit null is allowed
+    for Option fields only. A few deliberate fail-closed restrictions remain
+    (documented in README): sample/event keys must resolve as strings, formula
+    identifiers have no embedded spaces, inheritance payloads must be complete
+    without extra fields or empty names, species must be a mapping, contamination
+    fraction must be finite in [0, 1], and duplicate map keys are rejected.
+    This is a conservative preflight, not a full reimplementation of
+    Varlociraptor's serde_yaml 0.8/pest parsers; Varlociraptor remains the
+    canonical runtime parser.
     """
     if yaml is None:
         raise MetadataError(
@@ -749,7 +1061,7 @@ def validate_scenario_text(text, alias):
             "yaml-rust 0.4.5 does not skip it; save the file as UTF-8 without BOM"
         )
     try:
-        data = yaml.load(text, Loader=_NoMergeSafeLoader)
+        data = yaml.load(text, Loader=_RawScenarioLoader)
     except (yaml.YAMLError, RecursionError) as exc:
         detail = " ".join(str(exc).split()) if str(exc) else exc.__class__.__name__
         raise MetadataError(f"scenario YAML could not be parsed: {detail}") from None
@@ -771,14 +1083,17 @@ def validate_scenario_text(text, alias):
         if not isinstance(expressions, dict):
             raise MetadataError("scenario YAML 'expressions' must be a mapping")
         for key, value in expressions.items():
-            if not isinstance(key, str):
-                raise MetadataError("scenario YAML expressions keys must be strings")
+            if not _key_is_serde_string(key):
+                raise MetadataError(
+                    "scenario YAML expressions keys must be strings; unquoted YAML "
+                    f"scalar key {str(key)!r} resolved non-string"
+                )
             _formula_text(value, f"expressions.{key}")
 
     if "events" not in data or not isinstance(data["events"], dict):
         raise MetadataError("scenario YAML is missing the top-level 'events' mapping")
     events = data["events"]
-    non_string_events = [key for key in events if not isinstance(key, str)]
+    non_string_events = [str(key) for key in events if not _key_is_serde_string(key)]
     if non_string_events:
         raise MetadataError(
             "scenario YAML event keys must be strings; unquoted YAML scalar "
@@ -798,7 +1113,7 @@ def validate_scenario_text(text, alias):
     if "samples" not in data or not isinstance(data["samples"], dict):
         raise MetadataError("scenario YAML is missing the top-level 'samples' mapping")
     samples = data["samples"]
-    non_string = [key for key in samples if not isinstance(key, str)]
+    non_string = [str(key) for key in samples if not _key_is_serde_string(key)]
     if non_string:
         raise MetadataError(
             "scenario YAML sample keys must be strings; unquoted YAML scalar "

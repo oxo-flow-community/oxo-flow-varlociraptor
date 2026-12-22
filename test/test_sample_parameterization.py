@@ -9,11 +9,13 @@ scenario and report entry:
   * render_scenario.py renders the default scenario byte-identically, quotes
     YAML-ambiguous alias keys, honours sample_alias/sample_purity, validates
     and copies custom scenario YAML through the conservative Varlociraptor
-    preflight (formulas/universes, inheritance/ploidy, duplicate keys, explicit
-    null options; inline anchors/aliases and multi-line flow accepted; BOM,
-    merge keys, unknown fields, malformed YAML and non-string keys rejected),
-    and rejects invalid purity/identifiers, wrong sample keys or missing default
-    events;
+    preflight (raw YAML scalar forms matching serde_yaml 0.8.26, l2fc literal
+    grammar, formulas/universes, inheritance/ploidy, duplicate keys, explicit
+    null options; shared anchors/aliases and multi-line flow accepted; BOM,
+    merge keys, unknown fields, malformed YAML, cyclic aliases and non-string
+    keys rejected; nested-parenthesis formulas parsed linearly with a bounded
+    depth), and rejects invalid purity/identifiers, wrong sample keys or
+    missing default events;
   * report_variables.py substitutes the datavzrd metadata tokens (without
     rescanning substituted values containing paired __), reproduces the prior
     baseline variables documents (including the fusions report under its
@@ -37,6 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OXO = os.environ.get("OXO") or shutil.which("oxo-flow") or "oxo-flow"
@@ -377,6 +380,41 @@ def check_render_scenario():
             "  variant-fractions: {indel: 0.01, mnv: 0.001, sv: 0.01}\n"
             "  ploidy: {male: {all: 2}, female: 2}\n"
         ),
+        "raw_scalars_valid": (
+            "samples:\n"
+            "  sampleA:\n"
+            "    resolution: +0.5\n"
+            "    universe: \"0.5\"\n"
+            "    contamination: {by: normal, fraction: .5}\n"
+            "    inheritance: {clonal: {from: normal, somatic: false}}\n"
+            "    ploidy: 0o10\n"
+            "    sex: female\n"
+            "    germline-mutation-rate: .inf\n"
+            "    somatic-effective-mutation-rate: 0x10\n"
+            "    fragment_end_bias: true\n"
+            "  normal:\n"
+            "    resolution: \"0.5\"\n"
+            "    ploidy: 0x2\n"
+            "    sex: \"male\"\n"
+            "    fragment_end_bias: false\n"
+            "events:\n"
+            "  somatic_tumor_low: true\n"
+            "  somatic_tumor_medium: false\n"
+            "  somatic_tumor_high: \"true\"\n"
+            "  somatic_normal: \"l2fc(sampleA,normal) > 0.5\"\n"
+            "  germline_hom: \"l2fc( sampleA,normal ) > 0.5\"\n"
+            "  germline_het: \"normal:0.5\"\n"
+            "species:\n"
+            "  heterozygosity: .nan\n"
+            "  ploidy: {male: 0b10, female: 2}\n"
+        ),
+        "shared_ploidy_alias": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n"
+            "  ploidy:\n"
+            "    male: &p {all: 2}\n"
+            "    female: *p\n"
+        ),
     }
     # R3-2: match Varlociraptor's serde_yaml 0.8 / deny_unknown_fields
     # contract — BOM, merge keys and unknown fields are rejected, not accepted.
@@ -534,6 +572,135 @@ def check_render_scenario():
         ),
     }
 
+    # R5-1/R5-2/R5-3/R5-4: inspect the raw serde_yaml-compatible preflight.
+    event_line = '  somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"\n'
+
+    def _event_doc(value):
+        return CUSTOM_SCENARIO.replace(
+            event_line, f"  somatic_tumor_low: {value}\n", 1
+        )
+
+    def _sample_field_doc(field, replace_resolution=False):
+        if replace_resolution:
+            return CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n", f"    {field}\n", 1
+            )
+        return CUSTOM_SCENARIO.replace(
+            "    resolution: 0.01\n",
+            f"    resolution: 0.01\n    {field}\n", 1,
+        )
+
+    def _contamination_doc(by="normal", fraction="0.5"):
+        return CUSTOM_SCENARIO.replace(
+            "    contamination:\n      by: normal\n      fraction: 0.5\n",
+            f"    contamination:\n      by: {by}\n      fraction: {fraction}\n",
+            1,
+        )
+
+    def _universe_doc(value):
+        return CUSTOM_SCENARIO.replace(
+            '    universe: "[0.0,1.0]"\n', f"    universe: {value}\n", 1
+        )
+
+    malformed_yaml.update({
+        "l2fc_space_before_paren": (
+            _event_doc('"l2fc (sampleA,normal) > 0.5"'),
+            "not a valid Varlociraptor formula",
+        ),
+        "l2fc_comment_before_paren": (
+            _event_doc('"l2fc/*x*/(sampleA,normal) > 0.5"'),
+            "not a valid Varlociraptor formula",
+        ),
+        "l2fc_space_comment_before_paren": (
+            _event_doc('"l2fc /*x*/ (sampleA,normal) > 0.5"'),
+            "not a valid Varlociraptor formula",
+        ),
+        "expression_true_cap": (
+            CUSTOM_SCENARIO + "expressions:\n  e: True\n",
+            "not a valid Varlociraptor formula",
+        ),
+        "universe_plain_number": (
+            _universe_doc("0.5"),
+            "VAF universe string",
+        ),
+        "universe_map_plain_number": (
+            _universe_doc("{all: 0.5}"),
+            "VAF universe string",
+        ),
+        "sex_bool": (
+            _sample_field_doc("sex: true"),
+            "sex must be a string",
+        ),
+        "sex_number": (
+            _sample_field_doc("sex: 123"),
+            "sex must be a string",
+        ),
+        "ploidy_map_key_number": (
+            _sample_field_doc("ploidy: {1: 2}"),
+            "ploidy",
+        ),
+        "species_ploidy_cycle": (
+            CUSTOM_SCENARIO + "species:\n  ploidy: &p\n    male: *p\n",
+            "cyclic mapping",
+        ),
+        "species_ploidy_shared_bad_value": (
+            CUSTOM_SCENARIO + "species:\n  ploidy:\n"
+            "    male: &p {all: 02}\n    female: *p\n",
+            "unsigned 32-bit integer",
+        ),
+        "explicit_scalar_tag": (
+            _sample_field_doc("fragment_end_bias: !!bool true"),
+            "explicit YAML scalar tags",
+        ),
+    })
+    for scalar in ("True", "TRUE", "yes", "on", "False", "FALSE", "no", "off"):
+        malformed_yaml[f"event_scalar_{scalar}"] = (
+            _event_doc(scalar),
+            "not a valid Varlociraptor formula",
+        )
+    for scalar in ("True", "yes", "on", "off", '"true"', "null"):
+        malformed_yaml[f"fragment_end_bias_{scalar}".replace('"', "quoted")] = (
+            _sample_field_doc(f"fragment_end_bias: {scalar}"),
+            "boolean",
+        )
+    for scalar in ("yes", "True", "TRUE", '"true"', "null"):
+        malformed_yaml[f"clonal_somatic_{scalar}".replace('"', "quoted")] = (
+            _sample_field_doc(
+                f"inheritance: {{clonal: {{from: normal, somatic: {scalar}}}}}"
+            ),
+            "boolean",
+        )
+    for scalar in ("02", "1_0", '"2"', "true", "2.0", "-2", "4294967296",
+                   "{all: two}"):
+        name = scalar.replace('"', "quoted").replace(":", "_").replace(" ", "")
+        malformed_yaml[f"ploidy_{name}"] = (
+            _sample_field_doc(f"ploidy: {scalar}"),
+            "ploidy",
+        )
+    for scalar in ('" 0.01 "', '"0_01e-1"', "true", "null", ".nan"):
+        name = scalar.replace('"', "quoted").strip('"').replace(" ", "_")
+        malformed_yaml[f"resolution_{name}"] = (
+            _sample_field_doc(f"resolution: {scalar}", replace_resolution=True),
+            "resolution",
+        )
+    for key in ("germline-mutation-rate", "somatic-effective-mutation-rate"):
+        for scalar in ("1_0", '"0.01"', "true"):
+            name = scalar.replace('"', "quoted")
+            malformed_yaml[f"{key}_{name}"] = (
+                _sample_field_doc(f"{key}: {scalar}"),
+                key,
+            )
+    for fraction in ("1_0", '"0.2"', ".nan", "1.2", "-0.1"):
+        name = fraction.replace('"', "quoted")
+        malformed_yaml[f"contamination_fraction_{name}"] = (
+            _contamination_doc(fraction=fraction),
+            "fraction",
+        )
+    malformed_yaml["contamination_by_null"] = (
+        _contamination_doc(by="null"),
+        "contamination.by",
+    )
+
     with tempfile.TemporaryDirectory(prefix="render-scenario-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
         custom = tmp / "custom.yaml"
@@ -551,9 +718,11 @@ def check_render_scenario():
             )
             assert dst.read_text() == doc, f"{name}: custom scenario was not copied verbatim"
 
-        # N3: quoted numeric sample key is valid; unquoted numeric key is a
-        # non-string YAML key and must be rejected (matching serde_yaml's
-        # BTreeMap<String, Sample> contract).
+        # N3/R5-2: quoted numeric sample key is valid. Rejecting an unquoted
+        # numeric key is a deliberate *port* constraint: serde_yaml actually
+        # deserializes BTreeMap<String, Sample> keys with deserialize_str and
+        # therefore coerces 123 to "123"; the port requires explicitly string
+        # YAML keys to avoid ambiguous hand-authored scenario keys.
         quoted_numeric = (
             'samples:\n  "123": {}\n  normal: {}\n'
             "events:\n"
@@ -638,6 +807,25 @@ def check_render_scenario():
                 assert expected_error in str(exc), (name, expected_error, str(exc))
             else:
                 raise AssertionError(f"malformed YAML ({name}) was accepted")
+        # R5-4: nested parentheses are parsed linearly (not 3^depth) and
+        # bounded with a clean preflight error instead of hanging/RecursionError.
+        for depth in (12, 15, 40):
+            nested = "normal:0.5 & " + "(" * depth + "normal:0.5" + ")" * depth
+            doc = _event_doc(json.dumps(nested))
+            started = time.monotonic()
+            rs.validate_scenario_text(doc, "sampleA")
+            elapsed = time.monotonic() - started
+            assert elapsed < 1.0, (depth, elapsed)
+        over_deep = "normal:0.5 & " + "(" * 200 + "normal:0.5" + ")" * 200
+        started = time.monotonic()
+        try:
+            rs.validate_scenario_text(_event_doc(json.dumps(over_deep)), "sampleA")
+        except Exception as exc:
+            assert "maximum depth" in str(exc), str(exc)
+        else:
+            raise AssertionError("over-deep parenthesized formula was accepted")
+        assert time.monotonic() - started < 1.0
+
         bad = tmp / "missing.yaml"
         try:
             rs.main(
@@ -1145,6 +1333,11 @@ def check_guard_wiring():
     assert "merge keys (`<<`), UTF-8 BOMs and duplicate" in readme
     assert "Explicit `null` is accepted" in readme
     assert "merge keys ... are accepted" not in readme
+    assert "formula.pest" in readme and "literal `l2fc(` prefix" in readme
+    assert "Scalar forms follow serde_yaml 0.8.26" in readme
+    assert "Explicit YAML scalar tags" in readme
+    assert "Shared inline" in readme and "cyclic mappings" in readme
+    assert "port constraint" in readme
     metadata = json.loads((ROOT / "metadata.json").read_text())
     assert metadata["installation"]["engine"].startswith("oxo-flow >= 0.17.0")
     assert "PyYAML for scenario validation on every run, default and custom" in " ".join(
