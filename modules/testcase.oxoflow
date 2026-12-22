@@ -20,11 +20,11 @@
 #   * Upstream expands over all callers and groups with {locus} as a wildcard
 #     set by the invocation; the port freezes caller to the two ported callers
 #     and {locus} to config.testcase_locus (the upstream test invocation uses
-#     a single locus). The {group} alias "tumor" is hardcoded in --obs
-#     exactly as upstream get_varlociraptor_obs_args renders it.
+#     a single locus). --obs uses config.sample_alias, as upstream
+#     get_varlociraptor_obs_args renders it.
 #   * The upstream `directory()` output is a directory + `.completed` marker
 #     file (oxo-flow targets files); the marker is the rule output.
-#   * gather_observations consumes results/observations/{caller}/.../SRR702070.0.bcf
+#   * gather_observations consumes results/observations/{caller}/.../{config.sample_id}.0.bcf
 #     (scatteritem frozen to 0, like the rest of the port); upstream's
 #     scatter.calling(16) would produce 16 chunks gathered with the same
 #     `bcftools concat -a`.
@@ -41,12 +41,13 @@ name = "testcase"
 # threads 4, mem_mb=10).
 [[rules]]
 name = "gather_observations_freebayes"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the freebayes observation chunks into one BCF (bcftools concat v2.3.2 wrapper)"
 when = "config.testcase_activate"
-input = ["results/observations/freebayes/SRR702070_group/SRR702070.0.bcf"]
-output = ["results/observations/freebayes/SRR702070_group/SRR702070.all.bcf"]
+input = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf"]
+output = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.all.bcf"]
 shell = "bcftools concat --output {output[0]} --output-type b -a {input[0]} 2> {log}"
-log = "logs/gather-observations/freebayes/SRR702070_group/SRR702070.log"
+log = "logs/gather-observations/freebayes/{config.group_name}/{config.sample_id}.log"
 
 [rules.resources]
 threads = 4
@@ -57,12 +58,13 @@ conda = "envs/bcftools.yaml"
 
 [[rules]]
 name = "gather_observations_delly"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the delly observation chunks into one BCF (bcftools concat v2.3.2 wrapper)"
 when = "config.testcase_activate"
-input = ["results/observations/delly/SRR702070_group/SRR702070.0.bcf"]
-output = ["results/observations/delly/SRR702070_group/SRR702070.all.bcf"]
+input = ["results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf"]
+output = ["results/observations/delly/{config.group_name}/{config.sample_id}.all.bcf"]
 shell = "bcftools concat --output {output[0]} --output-type b -a {input[0]} 2> {log}"
-log = "logs/gather-observations/delly/SRR702070_group/SRR702070.log"
+log = "logs/gather-observations/delly/{config.group_name}/{config.sample_id}.log"
 
 [rules.resources]
 threads = 4
@@ -78,54 +80,56 @@ conda = "envs/bcftools.yaml"
 # varlociraptor_call_extra, empty default).
 [[rules]]
 name = "testcase_freebayes"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the freebayes varlociraptor testcase (varlociraptor call --testcase-prefix)"
 target = true
 when = "config.testcase_activate"
 input = [
-    "results/observations/freebayes/SRR702070_group/SRR702070.all.bcf",
-    "resources/scenarios/SRR702070_group.yaml",
+    "results/observations/freebayes/{config.group_name}/{config.sample_id}.all.bcf",
+    "results/scenarios/{config.group_name}.yaml",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
-    "results/recal/SRR702070.bam",
-    "results/recal/SRR702070.bai",
+    "results/recal/{config.sample_id}.bam",
+    "results/recal/{config.sample_id}.bai",
 ]
-output = ["results/testcases/SRR702070_group/freebayes/{config.testcase_locus}/.completed"]
+output = ["results/testcases/{config.group_name}/freebayes/{config.testcase_locus}/.completed"]
 shell = """(set -euo pipefail
 mkdir -p $(dirname {output[0]})
 varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
-  generic --obs tumor={input[0]} --scenario {input[1]}
+  generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 
-log = "logs/varlociraptor/testcase/freebayes/SRR702070_group/{config.testcase_locus}.log"
+log = "logs/varlociraptor/testcase/freebayes/{config.group_name}/{config.testcase_locus}.log"
 
 [rules.environment]
 conda = "envs/varlociraptor.yaml"
 
 [[rules]]
 name = "testcase_delly"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the delly testcase (varlociraptor call --testcase-prefix)"
 target = true
 when = "config.testcase_activate"
 input = [
-    "results/observations/delly/SRR702070_group/SRR702070.all.bcf",
-    "resources/scenarios/SRR702070_group.yaml",
+    "results/observations/delly/{config.group_name}/{config.sample_id}.all.bcf",
+    "results/scenarios/{config.group_name}.yaml",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
-    "results/recal/SRR702070.bam",
-    "results/recal/SRR702070.bai",
+    "results/recal/{config.sample_id}.bam",
+    "results/recal/{config.sample_id}.bai",
 ]
-output = ["results/testcases/SRR702070_group/delly/{config.testcase_locus}/.completed"]
+output = ["results/testcases/{config.group_name}/delly/{config.testcase_locus}/.completed"]
 shell = """(set -euo pipefail
 mkdir -p $(dirname {output[0]})
 varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
-  generic --obs tumor={input[0]} --scenario {input[1]}
+  generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 
-log = "logs/varlociraptor/testcase/delly/SRR702070_group/{config.testcase_locus}.log"
+log = "logs/varlociraptor/testcase/delly/{config.group_name}/{config.testcase_locus}.log"
 
 [rules.environment]
 conda = "envs/varlociraptor.yaml"

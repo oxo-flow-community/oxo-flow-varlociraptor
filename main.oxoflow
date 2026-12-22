@@ -5,7 +5,8 @@
 # (https://github.com/snakemake-workflows/dna-seq-varlociraptor, MIT).
 #
 # Scope: the default-parameter execution path for one tumor sample group
-# ("SRR702070_group", sample "SRR702070") — pangenome (vg giraffe) mapping,
+# (config.sample_id / config.group_name, defaulting to the shipped fixture
+# "SRR702070" / "SRR702070_group") — pangenome (vg giraffe) mapping,
 # freebayes + delly candidate calling, Varlociraptor calling with scenario
 # "some_id" (somatic_tumor_high + somatic_tumor_medium events),
 # FDR control over 8 variant types, VEP annotation, and the datavzrd report.
@@ -19,13 +20,45 @@
 [workflow]
 name = "oxo-flow-varlociraptor"
 description = "Small and structural variant calling with Varlociraptor (port of snakemake-workflows/dna-seq-varlociraptor v6.13.1)"
+min_version = "0.17.0"
 [config]
 # Path to the raw paired-end FASTQs of the single sample (upstream
 # config/units.tsv points at absolute /projects/... paths; the port reads
-# from the repository fixtures instead). The port freezes sample id
-# SRR702070 and group name SRR702070_group in rule paths and shells; see
-# README "Requirements" for the rename sweep for other sample ids.
+# from the repository fixtures instead). Reads are read from
+# {config.reads_dir}/{config.sample_id}_1.fastq.gz and _2.fastq.gz.
 reads_dir = "test/fixtures/raw"
+
+# Sample identifiers and per-sample metadata (upstream config/samples.tsv).
+# These keys drive every output path, log path, read-group line, scenario and
+# report entry, so using your own data does not require editing modules:
+#   sample_id / group_name       names in FASTQ files, paths and reports
+#   sample_alias                 alias used in the scenario and reports
+#   sample_platform              sequencing platform (read-group PL)
+#   sample_purity                tumor purity 0.0-1.0 (scenario contamination
+#                                fraction = 1.0 - purity)
+# datatype, umi_read and calling select the per-sample gated branches below.
+# sample_id, group_name and sample_alias must match
+# ^[A-Za-z0-9_][A-Za-z0-9_-]*$ (upstream regex plus a non-hyphen first
+# character so values cannot parse as CLI options); sample_platform must be an
+# upstream samples.schema.yaml enum value or the documented DNBSEQ/MGI
+# extension. Unsupported values/purity fail closed in metadata::validate_metadata
+# (or earlier engine preflight when derived inputs are missing). See README
+# "Run on your own data" for accepted values.
+sample_id = "SRR702070"
+group_name = "SRR702070_group"
+sample_alias = "tumor"
+sample_platform = "ILLUMINA"
+sample_purity = 1.0
+
+# Optional path to a hand-authored Varlociraptor scenario YAML. Empty (default)
+# renders the upstream scenario (config/scenario.yaml) for sample_alias and
+# sample_purity; when set, the file is parsed with PyYAML, validated and
+# copied verbatim. Custom scenarios must define YAML string sample keys
+# sample_alias and "normal", the six default event names
+# (somatic_tumor_low/medium/high, somatic_normal, germline_hom, germline_het)
+# used by the fixed table/MAF retain lists, and are still subject to the
+# sample_purity 0.0-1.0 check.
+scenario_file = ""
 
 # Skip the ref:: download rules (genome, annotation, VEP cache/plugins,
 # pangenome, REVEL, known variants — ~5 GB of public databases). Set to
@@ -38,20 +71,19 @@ skip_ref_downloads = false
 # other ref:: rule untouched. Set to true when the five index outputs
 # (resources/pangenome.homo_sapiens.GRCh38.{dist,shortread.withzip.min,
 # longread.withzip.min,shortread.zipcodes,longread.zipcodes}) are pre-built
-# and present at the declared resource paths (e.g. staged under BENCH_HOME
-# and symlinked in, see README "Reference databases"). Useful on
-# memory-capped hosts where vg 1.73.0's longread-minimizer phase exceeds the
-# per-job memory limit; on an air-gapped cluster this is normally combined
-# with skip_ref_downloads = true.
+# and present at the declared resource paths (see README "Reference
+# databases"). Useful on memory-capped hosts where vg 1.73.0's
+# longread-minimizer phase exceeds the per-job memory limit; on an air-gapped
+# cluster this is normally combined with skip_ref_downloads = true.
 skip_pangenome_autoindex = false
 
 # Optional local override for delly's excluded-regions BED
 # (regions::download_delly_excluded_regions). That rule is not gated by
-# skip_ref_downloads upstream: empty (default) downloads the file from
-# delly's main branch at runtime (with a ghfast.top mirror fallback). Set to
-# a local path (e.g. a staged copy on an air-gapped cluster) to copy that
-# file to results/regions/human.hg38.delly_excluded.bed instead, with no
-# network access and the declared output path unchanged.
+# skip_ref_downloads upstream: empty (default) downloads the file from the
+# pinned delly commit at runtime. Set to a local path (e.g. a staged copy on
+# an air-gapped cluster) to copy that file to
+# results/regions/human.hg38.delly_excluded.bed instead, with no network
+# access and the declared output path unchanged.
 delly_excluded_regions = ""
 
 # Optional target-memory cap for vg autoindex in ref::pangenome_autoindex
@@ -96,9 +128,13 @@ maf_activate = false
 
 # upstream config: population/db/activate + path/alias/fdr/events
 # (rules clean_population_db / population_filter_variants / population_db_update).
+# population_db_alias selects the sample added to the population database from
+# the final-calls VCF. Empty (default) follows config.sample_alias; because
+# this port calls one tumor sample per group (the only sample in the VCF), a
+# non-empty value must equal sample_alias (validated fail-closed).
 population_db_activate = false
 population_db_path = "resources/population_db.variants.bcf"
-population_db_alias = "tumor"
+population_db_alias = ""
 population_db_fdr = 0.05
 population_db_events = "somatic_tumor_high,somatic_tumor_medium"
 
@@ -115,7 +151,7 @@ mutational_burden_events = "somatic_tumor_low,somatic_tumor_medium,somatic_tumor
 
 # upstream config: mutational_signatures/activate
 # (create_mutational_context_file ... plot_mutational_signatures; upstream
-# default events = [some_id], samples = [tumor], frozen in the module).
+# default events = [some_id], samples = [config.sample_alias], in the module).
 mutational_signatures_activate = false
 
 # upstream config: sample_swaps/activate (v6.12.0) — somalier putative
@@ -199,10 +235,10 @@ markduplicates_extra = ""
 
 # upstream config: fusion calling branch (fusion_calling.smk star_arriba
 # meta wrapper: star_index / star_align / arriba / annotate_exons /
-# convert_fusions / sort_arriba_calls / bcftools_concat_candidates). With a
-# group whose `calling` metadata includes "fusions", the candidates continue
-# into the varlociraptor calling flow (calling.smk get_candidate_calls —
-# see modules/calling.oxoflow).
+# convert_fusions / sort_arriba_calls / bcftools_concat_candidates). When
+# config.calling includes "fusions", the arriba candidates continue into the
+# varlociraptor calling flow (calling.smk get_candidate_calls — see
+# modules/calling.oxoflow).
 fusion_activate = false
 
 # upstream config: target_regions (regions.smk get_target_regions +
@@ -216,53 +252,60 @@ fusion_activate = false
 target_regions = ""
 
 # upstream config: samples.tsv `umi_read` column (mapping.smk annotate_umis
-# + get_markduplicates_input BARCODE_TAG branch). Non-empty = UMI-containing
-# reads: results are passed through `umi_tools group` (annotate_umis) and
-# MarkDuplicates consumes the annotated BAM with `--BARCODE_TAG BX`. Empty
-# (default) mirrors an empty upstream samples.tsv column = UMI flow off.
+# + get_markduplicates_input BARCODE_TAG branch). Upstream accepts fq1, fq2
+# or both (the read containing UMIs); empty (default) = UMI flow off.
+# This port validates the upstream enum but currently treats any non-empty
+# value as the UMI-flow switch only: it runs `umi_tools group` and Picard
+# `--BARCODE_TAG BX` (the tag is fixed, not configurable), and does NOT
+# implement upstream's fastp UMI extraction (--umi/--umi_loc/--umi_len, no
+# umi_len key). Input reads must therefore already carry UMIs in read names
+# (colon-separated) before mapping.
 umi_read = ""
 
 # upstream config: samples.tsv `datatype` column (get_recalibrate_quality_input
 # RNA branch). "rna" inserts the GATK SplitNCigarReads step
 # (mapping::splitncigarreads) and re-sources the BQSR chain from
-# results/split/{sample}.bam; "dna" (default) keeps today's exact behavior.
+# results/split/{config.sample_id}.bam; "dna" (default) keeps today's exact
+# behavior.
 datatype = "dna"
+
+# upstream config: samples.tsv `calling` column (variants | fusions |
+# variants,fusions). Default "variants"; a value including "fusions"
+# re-wires the calling flow to consume the arriba candidates
+# (calling.smk get_candidate_calls — see modules/calling.oxoflow) and
+# additionally requires fusion_activate = true so the fusion candidates
+# exist.
+calling = "variants"
 
 # upstream rules: testcase.smk (debug module, gather_observations + testcase).
 # Opt-in only — upstream has no rule-all consumer for it; it renders
-# results/testcases/{group}/{caller}/{locus} with `varlociraptor call
-# variants --testcase-prefix`. testcase_locus is the upstream
-# {wildcards.locus} (e.g. "chr1:1000-2000"); empty = no locus to test.
-# varlociraptor_call_extra is upstream params/varlociraptor/call
+# results/testcases/{config.group_name}/{caller}/{locus} with
+# `varlociraptor call variants --testcase-prefix`. testcase_locus is the
+# upstream {wildcards.locus} (e.g. "chr1:1000-2000"); empty = no locus to
+# test. varlociraptor_call_extra is upstream params/varlociraptor/call
 # (consumed by the testcase rules only).
 testcase_activate = false
 testcase_locus = ""
 varlociraptor_call_extra = ""
 
 # ---------------------------------------------------------------------------
-# Sample groups (upstream config/samples.tsv: SRR702070 -> SRR702070_group,
-# alias "tumor", platform ILLUMINA, purity 1.0, datatype dna, calling variants).
-# The port's default path is frozen to this one group (the sample id, group
-# name, scenario alias/purity and datavzrd sample metadata are literal in the
-# modules/resources; see README "Requirements" for the rename sweep); only the
-# calling metadata is consumed dynamically below.
+# Default sample domain (catalog / --samples filtering). Output paths, read
+# names, scenario metadata and report entries are driven by the [config]
+# sample keys above, not by this table: override sample_id/group_name (and
+# the other metadata keys) for your own data. Keep this default row in sync
+# with the shipped fixture files under test/fixtures/raw/.
 # ---------------------------------------------------------------------------
 [[sample_groups]]
 name = "SRR702070_group"
 samples = ["SRR702070"]
 
-# upstream config/samples.tsv "calling" column (variants | fusions |
-# variants,fusions). The default row is "variants"; a group whose mode
-# includes "fusions" re-wires the calling flow to consume the arriba
-# candidates (calling.smk get_candidate_calls — see modules/calling.oxoflow)
-# and additionally requires fusion_activate = true so the fusion candidates
-# exist.
-[sample_groups.metadata]
-calling = "variants"
-
 # ---------------------------------------------------------------------------
 # Modules (rule names are namespaced as <namespace>::<rule_name>)
 # ---------------------------------------------------------------------------
+[[include]]
+path = "modules/metadata.oxoflow"
+namespace = "metadata"
+
 [[include]]
 path = "modules/ref.oxoflow"
 namespace = "ref"

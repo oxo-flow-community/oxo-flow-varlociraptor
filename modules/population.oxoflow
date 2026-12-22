@@ -14,16 +14,16 @@
 #     consumed by this module and burden_signatures::estimate_mutational_burden,
 #     so it is gated here on
 #     `config.population_db_activate || config.mutational_burden_activate`.
-#     The upstream wildcards are frozen: group=SRR702070_group,
+#     The upstream wildcards are config-driven: group={config.group_name},
 #     calling_type=variants (the port has no fusions calling),
 #     scatteritem=0. The input selection is config-driven
 #     (config.annotation_selection, upstream get_final_selected_annotation):
 #     "db_annotated" by default (annotations/vcfs is active in the default
 #     config) -> results/calls/db_annotated/...variants.0.bcf, or
 #     "dgidb_annotated" when dgidb is activated; the output is
-#     results/final-calls/{group}/{group}.variants.annotated.bcf.
+#     results/final-calls/{config.group_name}/{config.group_name}.variants.annotated.bcf.
 #     NOTE: this is the file the task brief refers to as
-#     results/final-calls/{group}.variants.annotated.bcf — the port keeps the
+#     results/final-calls/{config.group_name}.variants.annotated.bcf — the port keeps the
 #     upstream path shape (with the group subdirectory).
 #   * clean_population_db reads "{config.population_db_path}" from disk
 #     WITHOUT declaring it as an input. Upstream flags this input with
@@ -40,11 +40,16 @@
 #     output (upstream flags it with update()); the update flag semantics
 #     (the file may be overwritten by this rule) need no port equivalent.
 #   * remove_groups (upstream: all variant groups joined by ",") freezes to
-#     "SRR702070_group"; events (population/db/events, a list upstream) freeze
-#     to the comma-joined config key and are split in the shell; fdr/alias
-#     come from config keys with upstream defaults 0.05 / "tumor".
+#     "{config.group_name}"; events (population/db/events, a list upstream) freeze
+#     to the comma-joined config key and are split in the shell; fdr comes
+#     from the config key with upstream default 0.05.
+#     population_db_alias defaults to empty = follow config.sample_alias
+#     (equivalent to upstream "tumor" at the shipped default alias), so a
+#     custom sample_alias works end-to-end (final-calls VCF sample and
+#     bcftools view --samples always agree); a non-empty value must equal
+#     sample_alias (metadata::validate_metadata).
 #   * get_population_bcfs freezes to the port's single group:
-#     results/population/SRR702070_group.variants.filtered.bcf(+.csi).
+#     results/population/{config.group_name}.variants.filtered.bcf(+.csi).
 
 [workflow]
 name = "population"
@@ -53,10 +58,11 @@ name = "population"
 # The database path is read as-is (upstream before_update flag, no DAG edge).
 [[rules]]
 name = "clean_population_db"
+depends_on = ["metadata::validate_metadata"]
 description = "Remove the variant group's samples from the population database (bcftools view --samples ^)"
 when = "config.population_db_activate"
 output = ["results/population_db.cleaned.bcf"]
-shell = "bcftools view --force-samples --samples ^SRR702070_group {config.population_db_path} -Ob > {output} 2> {log}"
+shell = "bcftools view --force-samples --samples \"^{config.group_name}\" \"{config.population_db_path}\" -Ob > {output} 2> {log}"
 log = "logs/population/clean_population_db.log"
 
 [rules.environment]
@@ -67,15 +73,16 @@ conda = "envs/bcftools.yaml"
 # population_filter_variants and burden_signatures::estimate_mutational_burden.
 [[rules]]
 name = "gather_annotated_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the annotated calls (bcftools concat v2.3.2 wrapper, -a)"
 when = "config.population_db_activate || config.mutational_burden_activate"
 input = [
-    "results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf",
-    "results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf.csi",
+    "results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf",
+    "results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf.csi",
 ]
-output = ["results/final-calls/SRR702070_group/SRR702070_group.variants.annotated.bcf"]
+output = ["results/final-calls/{config.group_name}/{config.group_name}.variants.annotated.bcf"]
 shell = "bcftools concat --output {output} --output-type b -a {input[0]} 2> {log}"
-log = "logs/gather-annotated-calls/SRR702070_group/SRR702070_group.variants.log"
+log = "logs/gather-annotated-calls/{config.group_name}/{config.group_name}.variants.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -85,12 +92,13 @@ conda = "envs/bcftools.yaml"
 # db_annotated csi when the population/burden branch is active.
 [[rules]]
 name = "annotated_index"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the db_annotated calls (bcftools index)"
 when = "config.population_db_activate || config.mutational_burden_activate"
-input = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf"]
-output = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf.csi"]
+input = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf"]
+output = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf.csi"]
 shell = "bcftools index -f {input} 2> {log}"
-log = "logs/bcf-index/db_annotated/SRR702070_group/SRR702070_group.variants.0.log"
+log = "logs/bcf-index/db_annotated/{config.group_name}/{config.group_name}.variants.0.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -98,6 +106,7 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: bcf_index (cleaned population db) -----------------------
 [[rules]]
 name = "bcf_index_cleaned_db"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the cleaned population database (bcftools index)"
 when = "config.population_db_activate"
 input = ["results/population_db.cleaned.bcf"]
@@ -111,21 +120,24 @@ conda = "envs/bcftools.yaml"
 # ---- upstream rule: population_filter_variants ------------------------------
 [[rules]]
 name = "population_filter_variants"
+depends_on = ["metadata::validate_metadata"]
 description = "FDR-control the annotated calls against the population database (varlociraptor filter-calls)"
 when = "config.population_db_activate"
-input = ["results/final-calls/SRR702070_group/SRR702070_group.variants.annotated.bcf"]
-output = ["results/population/SRR702070_group.variants.filtered.bcf"]
+input = ["results/final-calls/{config.group_name}/{config.group_name}.variants.annotated.bcf"]
+output = ["results/population/{config.group_name}.variants.filtered.bcf"]
 shell = """(set -euo pipefail
+pop_db_alias="{config.population_db_alias}"
+[ -n "$pop_db_alias" ] || pop_db_alias="{config.sample_alias}"
 varlociraptor filter-calls control-fdr --mode local-smart {input} \
-  --events $(echo {config.population_db_events} | tr ',' ' ') \
-  --fdr {config.population_db_fdr} | \
-  bcftools view --samples {config.population_db_alias} | \
+  --events $(echo "{config.population_db_events}" | tr ',' ' ') \
+  --fdr "{config.population_db_fdr}" | \
+  bcftools view --samples "$pop_db_alias" | \
   bcftools annotate --remove ^INFO/SVLEN,INFO/SVTYPE,INFO/MATEID,INFO/END,INFO/CIPOS,INFO/CIEND,^FORMAT/AF | \
-  bcftools reheader -s <(echo 'SRR702070_group') | \
+  bcftools reheader -s <(echo "{config.group_name}") | \
   bcftools view -Ou > {output}
 test -s {output}) 2> {log}"""
 
-log = "logs/population/SRR702070_group.filter.log"
+log = "logs/population/{config.group_name}.filter.log"
 
 [rules.environment]
 conda = "envs/varlociraptor.yaml"
@@ -133,12 +145,13 @@ conda = "envs/varlociraptor.yaml"
 # ---- upstream rule: bcf_index (population-filtered calls) -------------------
 [[rules]]
 name = "bcf_index_population_filtered"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the population-filtered calls (bcftools index)"
 when = "config.population_db_activate"
-input = ["results/population/SRR702070_group.variants.filtered.bcf"]
-output = ["results/population/SRR702070_group.variants.filtered.bcf.csi"]
+input = ["results/population/{config.group_name}.variants.filtered.bcf"]
+output = ["results/population/{config.group_name}.variants.filtered.bcf.csi"]
 shell = "bcftools index -f {input} 2> {log}"
-log = "logs/bcf-index/population/SRR702070_group.variants.filtered.log"
+log = "logs/bcf-index/population/{config.group_name}.variants.filtered.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -147,14 +160,15 @@ conda = "envs/bcftools.yaml"
 # bcftools merge -m none over cleaned db + population-filtered calls.
 [[rules]]
 name = "population_db_update"
+depends_on = ["metadata::validate_metadata"]
 description = "Merge population-filtered calls into the population database (bcftools merge -m none)"
 when = "config.population_db_activate"
 target = true
 input = [
     "results/population_db.cleaned.bcf",
     "results/population_db.cleaned.bcf.csi",
-    "results/population/SRR702070_group.variants.filtered.bcf",
-    "results/population/SRR702070_group.variants.filtered.bcf.csi",
+    "results/population/{config.group_name}.variants.filtered.bcf",
+    "results/population/{config.group_name}.variants.filtered.bcf.csi",
 ]
 output = ["{config.population_db_path}"]
 shell = "bcftools merge -m none {input[0]} {input[2]} -Ob > {output} 2> {log}"

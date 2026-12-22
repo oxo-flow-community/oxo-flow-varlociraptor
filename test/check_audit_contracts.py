@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Offline static contracts for the varlociraptor audit fixes.
+"""Offline static contracts for the varlociraptor port fixes.
 
-Verifies that the G4 audit fixes cannot silently regress: annotation filter
+Verifies that the verified fixes cannot silently regress: annotation filter
 symbols, table/MAF fields and ordering, report sorting and declared variables
 inputs, branch target reachability, RNA STAR routing, primer index/path and
 paired/single contracts, fail-closed shells and downloads, CADD URL selection,
@@ -155,8 +155,8 @@ def check(root):
         sh = shell_of(block)
         if "MAX_AF" not in sh or "gnomADg_AF" in sh:
             err(f"{name}: retain-ann must use MAX_AF, not gnomADg_AF")
-        if 'wildcard.calling' not in field(block, "when"):
-            err(f"{name}: must gate on wildcard.calling")
+        if 'config.calling' not in field(block, "when"):
+            err(f"{name}: must gate on config.calling")
         if "target = true" not in block:
             err(f"{name}: terminal MAF rule must be target=true")
 
@@ -214,7 +214,7 @@ def check(root):
         _, block = require_rule(name)
         if gate not in field(block, "when") or "datatype" not in field(block, "when"):
             err(f"{name}: missing bwa/DNA gate")
-        if "results/mapped/bwa/SRR702070" not in block:
+        if "results/mapped/bwa/{config.sample_id}" not in block:
             err(f"{name}: must consume the bwa-mapped BAM")
     for name in ("bam_index_sorted_bwa", "annotate_umis_bwa"):
         _, block = require_rule(name)
@@ -228,7 +228,7 @@ def check(root):
     _, cons_primers = require_rule("calc_consensus_reads_primers")
     if "!config.primers_activate" not in field(cons_default, "when"):
         err("calc_consensus_reads: default rule must be gated off when primers_activate")
-    if "config.primers_activate" not in field(cons_primers, "when") or "results/trimmed/SRR702070.trimmed.bam" not in cons_primers:
+    if "config.primers_activate" not in field(cons_primers, "when") or "results/trimmed/{config.sample_id}.trimmed.bam" not in cons_primers:
         err("calc_consensus_reads_primers: missing primer-trimmed input twin")
 
     # 6c. Engine-TOML-rendered bwa read groups must use escaped \\t, never TAB.
@@ -303,14 +303,14 @@ def check(root):
         _, block = require_rule(name)
         if "config.primers_activate" not in field(block, "when"):
             err(f"{name}: missing primers_activate gate")
-        if "results/trimmed/SRR702070.trimmed.bam" not in block:
+        if "results/trimmed/{config.sample_id}.trimmed.bam" not in block:
             err(f"{name}: must consume the primer-trimmed BAM")
     for name in ("recalibrate_base_qualities", "apply_bqsr"):
         _, block = require_rule(name)
         if "!config.primers_activate" not in field(block, "when"):
             err(f"{name}: default twin must be gated off when primers_activate")
     _, idx_trim = require_rule("bam_index_trimmed")
-    if "results/trimmed/SRR702070.trimmed.bai" not in field(idx_trim, "output"):
+    if "results/trimmed/{config.sample_id}.trimmed.bai" not in field(idx_trim, "output"):
         err("bam_index_trimmed: missing trimmed BAI output")
     consensus_text = (root / "modules" / "consensus.oxoflow").read_text()
     if re.search(r"GRCh38\.111\.(amb|ann|bwt|pac|sa)", consensus_text):
@@ -424,7 +424,7 @@ def check(root):
     if "target = true" not in cadd:
         err("download_cadd_scores_for_vep: missing target=true")
 
-    # 10. Exact environment closures for the audited env files.
+    # 10. Exact environment closures for the pinned env files.
     pinned_envs = {
         "datavzrd": ("datavzrd", "yte", "numpy", "pandas", "polars", "python"),
         "ensembl": ("curl", "ca-certificates", "bcftools"),
@@ -558,7 +558,7 @@ def check(root):
         _, block = require_rule(name)
         if gate not in field(block, "when"):
             err(f"{name}: missing gate {gate}")
-        if "targets" in name and "filtered/SRR702070_group/SRR702070_group.bcf" not in block:
+        if "targets" in name and "filtered/{config.group_name}/{config.group_name}.bcf" not in block:
             err(f"{name}: target twin must consume the offtarget-filtered BCF")
 
     # 12. README/metadata documentation of the changed contracts.
@@ -570,8 +570,8 @@ def check(root):
     metadata = json.loads((root / "metadata.json").read_text())
     if "34-column" in metadata.get("description", ""):
         err("metadata.json description still says 34-column")
-    if metadata.get("rule_count") != 214:
-        err(f"metadata.json rule_count must be 214, got {metadata.get('rule_count')}")
+    if metadata.get("rule_count") != 215:
+        err(f"metadata.json rule_count must be 215, got {metadata.get('rule_count')}")
     for rule_name in (
         "merge_trimmed_fastqs_r1_trimmed", "mark_duplicates_star",
         "map_primers_paired", "recalibrate_base_qualities_primers",

@@ -11,8 +11,8 @@
 #                        passthrough, since the default path has no trimming)
 #
 # Deviations (details in README.md):
-#   * get_sra is frozen to the port's sample (accession SRR702070, the SRA
-#     accession the fixtures were derived from); the upstream rule only runs
+#   * get_sra uses config.sample_id as the accession (the SRA accession the
+#     fixtures were derived from); the upstream rule only runs
 #     for units with an `sra` column entry.
 #   * fastp_pipe uses a named pipe upstream (pipe()); the port represents it
 #     as a regular file. Upstream wildcards (fq in fq1|fq2, ext in
@@ -41,23 +41,24 @@ name = "trimming"
 # and gzip the two mates with pigz.
 [[rules]]
 name = "get_sra"
+depends_on = ["metadata::validate_metadata"]
 description = "Download and split the SRA run into FASTQ mates (fasterq-dump v7.6.0 wrapper)"
 when = "config.trimming_activate"
 target = true
 output = [
-    "sra/SRR702070_1.fastq.gz",
-    "sra/SRR702070_2.fastq.gz",
+    "sra/{config.sample_id}_1.fastq.gz",
+    "sra/{config.sample_id}_2.fastq.gz",
 ]
 shell = """(set -euo pipefail
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
-fasterq-dump --temp "$tmpdir" --threads 1 --outdir sra SRR702070
-pigz -p 1 sra/SRR702070_1.fastq
-pigz -p 1 sra/SRR702070_2.fastq
-test -s sra/SRR702070_1.fastq.gz
-test -s sra/SRR702070_2.fastq.gz) 2> {log}"""
+fasterq-dump --temp "$tmpdir" --threads 1 --outdir sra {config.sample_id}
+pigz -p 1 sra/{config.sample_id}_1.fastq
+pigz -p 1 sra/{config.sample_id}_2.fastq
+test -s sra/{config.sample_id}_1.fastq.gz
+test -s sra/{config.sample_id}_2.fastq.gz) 2> {log}"""
 
-log = "logs/get-sra/SRR702070.log"
+log = "logs/get-sra/{config.sample_id}.log"
 
 [rules.resources]
 threads = 1
@@ -70,36 +71,38 @@ conda = "envs/sra_tools.yaml"
 # the fq1/fastq.gz instance (see header).
 [[rules]]
 name = "fastp_pipe"
+depends_on = ["metadata::validate_metadata"]
 description = "Concatenate unit read files into a single FASTQ (cat)"
 when = "config.trimming_activate"
 target = true
-input = ["{config.reads_dir}/SRR702070_1.fastq.gz"]
-output = ["pipe/fastp/SRR702070/lane1.fq1.fastq.gz"]
+input = ["{config.reads_dir}/{config.sample_id}_1.fastq.gz"]
+output = ["pipe/fastp/{config.sample_id}/lane1.fq1.fastq.gz"]
 shell = """(set -euo pipefail
 cat {input} > {output}
 test -s {output}) 2> {log}"""
 
-log = "logs/pipe-fastqs/fastp/SRR702070-lane1.fq1.fastq.gz.log"
+log = "logs/pipe-fastqs/fastp/{config.sample_id}-lane1.fq1.fastq.gz.log"
 
 # ---- upstream rule: fastp_se ------------------------------------------------
 # fastp v6.2.0 wrapper, single-end branch (--in1/--out1).
 [[rules]]
 name = "fastp_se"
+depends_on = ["metadata::validate_metadata"]
 description = "Trim single-end reads with fastp (fastp v6.2.0 wrapper)"
 when = "config.trimming_activate"
 target = true
-input = ["{config.reads_dir}/SRR702070_1.fastq.gz"]
+input = ["{config.reads_dir}/{config.sample_id}_1.fastq.gz"]
 output = [
-    "results/trimmed/SRR702070/lane1.single.fastq.gz",
-    "results/trimmed/SRR702070/lane1.single.qc.html",
-    "results/trimmed/SRR702070/lane1.single.json",
+    "results/trimmed/{config.sample_id}/lane1.single.fastq.gz",
+    "results/trimmed/{config.sample_id}/lane1.single.qc.html",
+    "results/trimmed/{config.sample_id}/lane1.single.json",
 ]
 shell = """(set -euo pipefail
 fastp --thread 8 --in1 {input[0]} --out1 {output[0]} \
   --json {output[2]} --html {output[1]}
 test -s {output[0]}) &> {log}"""
 
-log = "logs/fastp/se/SRR702070_lane1.log"
+log = "logs/fastp/se/{config.sample_id}_lane1.log"
 
 [rules.resources]
 threads = 8
@@ -111,18 +114,19 @@ conda = "envs/fastp.yaml"
 # fastp v6.2.0 wrapper, paired-end branch (--in1/--in2/--out1/--out2).
 [[rules]]
 name = "fastp_pe"
+depends_on = ["metadata::validate_metadata"]
 description = "Trim paired-end reads with fastp (fastp v6.2.0 wrapper)"
 when = "config.trimming_activate"
 target = true
 input = [
-    "{config.reads_dir}/SRR702070_1.fastq.gz",
-    "{config.reads_dir}/SRR702070_2.fastq.gz",
+    "{config.reads_dir}/{config.sample_id}_1.fastq.gz",
+    "{config.reads_dir}/{config.sample_id}_2.fastq.gz",
 ]
 output = [
-    "results/trimmed/SRR702070/lane1_R1.fastq.gz",
-    "results/trimmed/SRR702070/lane1_R2.fastq.gz",
-    "results/trimmed/SRR702070/lane1.paired.qc.html",
-    "results/trimmed/SRR702070/lane1.paired.json",
+    "results/trimmed/{config.sample_id}/lane1_R1.fastq.gz",
+    "results/trimmed/{config.sample_id}/lane1_R2.fastq.gz",
+    "results/trimmed/{config.sample_id}/lane1.paired.qc.html",
+    "results/trimmed/{config.sample_id}/lane1.paired.json",
 ]
 shell = """(set -euo pipefail
 fastp --thread 8 --in1 {input[0]} --in2 {input[1]} \
@@ -131,7 +135,7 @@ fastp --thread 8 --in1 {input[0]} --in2 {input[1]} \
 test -s {output[0]}
 test -s {output[1]}) &> {log}"""
 
-log = "logs/fastp/pe/SRR702070_lane1.log"
+log = "logs/fastp/pe/{config.sample_id}_lane1.log"
 
 [rules.resources]
 threads = 8

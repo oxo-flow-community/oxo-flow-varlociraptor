@@ -19,14 +19,15 @@
 #     (color-domains.json, consumed by datavzrd_variants_calls and declared
 #     here as its input, as upstream); min_recurrence is frozen to the
 #     upstream default config's report/label_dependency/min_recurrence = 5.
-#   * process_fusion_call_tables/datavzrd_fusion_calls are gated on the
-#     group's `calling` metadata like the filtering fusions chain (default
+#   * process_fusion_call_tables/datavzrd_fusion_calls are gated on
+#     config.calling like the filtering fusions chain (default
 #     calling="variants" keeps them SkippedByWhen). The arriba input is
-#     frozen to the default sample (results/arriba/SRR702070.fusions.annotated.tsv,
-#     producer fusion::annotate_exons); with more than one fusions sample the
-#     port would need one rule per sample.
-#   * yte templating is driven by scripts/datavzrd.py with a pre-rendered
-#     variables JSON (datavzrd v9.18.1 wrapper semantics preserved).
+#     results/arriba/{config.sample_id}.fusions.annotated.tsv
+#     (producer fusion::annotate_exons); the port models one sample per
+#     group (single-instance rules).
+#   * yte templating is driven by scripts/datavzrd.py with a variables JSON
+#     template rendered from the configured sample metadata (datavzrd v9.18.1
+#     wrapper semantics preserved).
 #   * datavzrd spells resolve from the local config.datavzrd_spells_dir tree
 #     when set (scripts/datavzrd.py rewrites rendered spell urls to staged
 #     spell.yaml paths before invoking datavzrd); empty keeps the online
@@ -59,14 +60,15 @@ name = "report"
 # --population-db so the script annotates the upstream `population` column).
 [[rules]]
 name = "process_call_tables"
+depends_on = ["metadata::validate_metadata"]
 description = "Postprocess the variants table (scripts/process-call-tables.py)"
 when = "!config.population_db_activate"
-input = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet"]
-output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"]
+input = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.parquet"]
+output = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.postprocessed.fdr-controlled.parquet"]
 shell = """
 python scripts/process-call-tables.py {input[0]} --output {output} --sorting '["binned max vaf", "impact", "revel"]' --log {log}
 """
-log = "logs/process_call_tables/SRR702070_group.some_id.log"
+log = "logs/process_call_tables/{config.group_name}.some_id.log"
 
 [rules.environment]
 conda = "envs/pystats.yaml"
@@ -78,18 +80,19 @@ conda = "envs/pystats.yaml"
 # population::bcf_index_cleaned_db, so the rule waits for both.
 [[rules]]
 name = "process_call_tables_population"
+depends_on = ["metadata::validate_metadata"]
 description = "Postprocess the variants table with population-db AF annotation (scripts/process-call-tables.py --population-db)"
 when = "config.population_db_activate"
 input = [
-    "results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet",
+    "results/tables/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.parquet",
     "results/population_db.cleaned.bcf",
     "results/population_db.cleaned.bcf.csi",
 ]
-output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"]
+output = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.postprocessed.fdr-controlled.parquet"]
 shell = """
 python scripts/process-call-tables.py {input[0]} --population-db {input[1]} --output {output} --sorting '["binned max vaf", "impact", "revel"]' --log {log}
 """
-log = "logs/process_call_tables/SRR702070_group.some_id.log"
+log = "logs/process_call_tables/{config.group_name}.some_id.log"
 
 [rules.environment]
 conda = "envs/pystats.yaml"
@@ -106,8 +109,9 @@ conda = "envs/pystats.yaml"
 # lookup default is 1).
 [[rules]]
 name = "prepare_oncoprint"
+depends_on = ["metadata::validate_metadata"]
 description = "Prepare gene and variant oncoprint tables and the shared color domains (scripts/oncoprint.py)"
-input = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"]
+input = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.postprocessed.fdr-controlled.parquet"]
 output = [
     "results/tables/oncoprints/all.some_id/gene-oncoprint.parquet",
     "results/tables/oncoprints/all.some_id/label_sortings/.completed",
@@ -116,7 +120,7 @@ output = [
 ]
 shell = """(set -euo pipefail
 python scripts/oncoprint.py --calls {input[0]} \
-  --groups '["SRR702070_group"]' \
+  --groups '["{config.group_name}"]' \
   --labels '{"columns": [], "data": []}' \
   --min-recurrence 5 \
   --gene-oncoprint results/tables/oncoprints/all.some_id/gene-oncoprint.parquet \
@@ -140,18 +144,19 @@ conda = "envs/pystats.yaml"
 # bedtools intersect v2.6.0 wrapper (-wa); temporary file as upstream.
 [[rules]]
 name = "bedtools_merge"
+depends_on = ["metadata::validate_metadata"]
 description = "Intersect sample regions with covered regions (bedtools intersect v2.6.0 wrapper)"
 input = [
-    "results/regions/SRR702070_group/SRR702070.regions.bed.gz",
-    "results/regions/SRR702070_group.covered_regions.bed",
+    "results/regions/{config.group_name}/{config.sample_id}.regions.bed.gz",
+    "results/regions/{config.group_name}.covered_regions.bed",
 ]
-output = ["results/coverage/SRR702070_group/SRR702070.regions.filtered.bed"]
+output = ["results/coverage/{config.group_name}/{config.sample_id}.regions.filtered.bed"]
 temporary = true
 shell = """(set -euo pipefail
 bedtools intersect -wa -a {input[0]} -b {input[1]} > {output}
 test -s {output}) 2> {log}"""
 
-log = "logs/bedtools/SRR702070_group/SRR702070.log"
+log = "logs/bedtools/{config.group_name}/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/bedtools.yaml"
@@ -159,14 +164,15 @@ conda = "envs/bedtools.yaml"
 # ---- upstream rule: coverage_table ------------------------------------------
 [[rules]]
 name = "coverage_table"
+depends_on = ["metadata::validate_metadata"]
 description = "Build the per-gene coverage table (scripts/coverage_table.py, min cov 5)"
-input = ["results/coverage/SRR702070_group/SRR702070.regions.filtered.bed"]
-output = ["results/coverage/SRR702070_group.csv"]
+input = ["results/coverage/{config.group_name}/{config.sample_id}.regions.filtered.bed"]
+output = ["results/coverage/{config.group_name}.csv"]
 shell = """(set -euo pipefail
 python scripts/coverage_table.py {input[0]} --output {output} --min-cov 5 --log {log}
 test -s {output}) 2>> {log}"""
 
-log = "logs/coverage/SRR702070_group_coverage_table.log"
+log = "logs/coverage/{config.group_name}_coverage_table.log"
 
 [rules.environment]
 conda = "envs/pystats.yaml"
@@ -175,14 +181,18 @@ conda = "envs/pystats.yaml"
 # datavzrd v9.18.1 wrapper. Default target (upstream rule all).
 [[rules]]
 name = "datavzrd_variants_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the interactive variant call report (datavzrd v9.18.1 wrapper)"
 input = [
-    "results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet",
+    "results/tables/{config.group_name}/{config.group_name}.some_id.variants.postprocessed.fdr-controlled.parquet",
     "resources/datavzrd/linkouts.js",
     "resources/datavzrd/variant-calls-template.datavzrd.yaml",
     "resources/datavzrd/variant-calls.variables.json",
     "results/tables/oncoprints/all.some_id/label_sortings/.completed",
     "results/tables/oncoprints/all.some_id/color-domains.json",
+    "scripts/datavzrd.py",
+    "scripts/report_variables.py",
+    "scripts/validate_metadata.py",
 ]
 output = ["results/datavzrd-report/all.some_id.variants.fdr-controlled/index.html"]
 target = true
@@ -190,6 +200,10 @@ shell = """
 python scripts/datavzrd.py resources/datavzrd/variant-calls-template.datavzrd.yaml \
   resources/datavzrd/variant-calls.variables.json \
   --spells-dir "{config.datavzrd_spells_dir}" \
+  --sample-id "{config.sample_id}" --group-name "{config.group_name}" \
+  --sample-alias "{config.sample_alias}" --sample-platform "{config.sample_platform}" \
+  --sample-purity "{config.sample_purity}" --umi-read "{config.umi_read}" \
+  --datatype "{config.datatype}" --calling "{config.calling}" \
   --output results/datavzrd-report/all.some_id.variants.fdr-controlled --log {log}
 """
 log = "logs/datavzrd_report/all.some_id.log"
@@ -202,44 +216,53 @@ conda = "envs/datavzrd.yaml"
 
 [[rules]]
 name = "datavzrd_coverage"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the per-gene coverage report (datavzrd v9.18.1 wrapper)"
 input = [
-    "results/coverage/SRR702070_group.csv",
+    "results/coverage/{config.group_name}.csv",
     "resources/datavzrd/gene-coverage-template.datavzrd.yaml",
     "resources/datavzrd/gene-coverage.variables.json",
+    "scripts/datavzrd.py",
+    "scripts/report_variables.py",
+    "scripts/validate_metadata.py",
 ]
-output = ["results/datavzrd-report/SRR702070_group.coverage/index.html"]
+output = ["results/datavzrd-report/{config.group_name}.coverage/index.html"]
 target = true
 shell = """
 python scripts/datavzrd.py resources/datavzrd/gene-coverage-template.datavzrd.yaml \
   resources/datavzrd/gene-coverage.variables.json \
   --spells-dir "{config.datavzrd_spells_dir}" \
-  --output results/datavzrd-report/SRR702070_group.coverage --log {log}
+  --sample-id "{config.sample_id}" --group-name "{config.group_name}" \
+  --sample-alias "{config.sample_alias}" --sample-platform "{config.sample_platform}" \
+  --sample-purity "{config.sample_purity}" --umi-read "{config.umi_read}" \
+  --datatype "{config.datatype}" --calling "{config.calling}" \
+  --output results/datavzrd-report/{config.group_name}.coverage --log {log}
 """
-log = "logs/datavzrd_report/SRR702070_group.coverage.log"
+log = "logs/datavzrd_report/{config.group_name}.coverage.log"
 
 [rules.environment]
 conda = "envs/datavzrd.yaml"
 
 # ---- upstream rule: process_fusion_call_tables -------------------------------
 # create_fusions_table_per_group.py joins first/second breakend partners and
-# the arriba annotations. The arriba input is frozen to the default sample
-# (upstream expand over the group's rna/fusions samples — single fixture
-# sample). Gated like the filtering fusions chain.
+# the arriba annotations. The arriba input is results/arriba/{config.sample_id}.fusions.annotated.tsv
+# (upstream expand over the group's rna/fusions samples; the port models one
+# sample per group). Gated like the filtering fusions chain.
 [[rules]]
 name = "process_fusion_call_tables"
+depends_on = ["metadata::validate_metadata"]
 description = "Join fusions table partners with arriba annotations (scripts/create_fusions_table_per_group.py)"
-when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
+when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
-    "results/tables/{group}/{group}.some_id.fusions.fdr-controlled.parquet",
-    "results/arriba/SRR702070.fusions.annotated.tsv",
+    "results/tables/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.parquet",
+    "results/arriba/{config.sample_id}.fusions.annotated.tsv",
 ]
-output = ["results/tables/{group}/{group}.some_id.fusions.joined.fdr-controlled.parquet"]
+output = ["results/tables/{config.group_name}/{config.group_name}.some_id.fusions.joined.fdr-controlled.parquet"]
 shell = """(set -euo pipefail
 python scripts/create_fusions_table_per_group.py {input[0]} {input[1]} --output {output} --log {log}
 test -s {output}) 2>> {log}"""
 
-log = "logs/join_partner/{group}.some_id.log"
+log = "logs/join_partner/{config.group_name}.some_id.log"
 
 [rules.environment]
 conda = "envs/pystats.yaml"
@@ -250,12 +273,16 @@ conda = "envs/pystats.yaml"
 # calls fusions). Gated like the filtering fusions chain.
 [[rules]]
 name = "datavzrd_fusion_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Render the interactive fusion call report (datavzrd v9.18.1 wrapper)"
-when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
+when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
-    "results/tables/{group}/{group}.some_id.fusions.joined.fdr-controlled.parquet",
+    "results/tables/{config.group_name}/{config.group_name}.some_id.fusions.joined.fdr-controlled.parquet",
     "resources/datavzrd/fusion-calls-template.datavzrd.yaml",
     "resources/datavzrd/fusion-calls.variables.json",
+    "scripts/datavzrd.py",
+    "scripts/report_variables.py",
+    "scripts/validate_metadata.py",
 ]
 output = ["results/datavzrd-report/all.some_id.fusions.fdr-controlled/index.html"]
 target = true
@@ -263,6 +290,10 @@ shell = """
 python scripts/datavzrd.py resources/datavzrd/fusion-calls-template.datavzrd.yaml \
   resources/datavzrd/fusion-calls.variables.json \
   --spells-dir "{config.datavzrd_spells_dir}" \
+  --sample-id "{config.sample_id}" --group-name "{config.group_name}" \
+  --sample-alias "{config.sample_alias}" --sample-platform "{config.sample_platform}" \
+  --sample-purity "{config.sample_purity}" --umi-read "{config.umi_read}" \
+  --datatype "{config.datatype}" --calling "{config.calling}" \
   --output results/datavzrd-report/all.some_id.fusions.fdr-controlled --log {log}
 """
 log = "logs/datavzrd_report/all.some_id.fusions.log"

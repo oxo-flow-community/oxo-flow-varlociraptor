@@ -1,11 +1,11 @@
 {
   "params": {
-    "samples": ["SRR702070"]
+    "samples": ["__SAMPLE_ID__"]
   },
   "wildcards": {
-    "group": "SRR702070_group"
+    "group": "__GROUP_NAME__"
   },
   "input": {
-    "csv": "results/coverage/SRR702070_group.csv"
+    "csv": "results/coverage/__GROUP_NAME__.csv"
   }
 }

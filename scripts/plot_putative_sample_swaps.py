@@ -4,6 +4,7 @@ Port of the upstream workflow/scripts/plot_putative_sample_swaps.py (MIT,
 snakemake-workflows dna-seq-varlociraptor v6.11.0), adapted to argv:
   plot_putative_sample_swaps.py --pairs all.pairs.tsv
     --samples '{"columns": [...], "data": [...]}' --graph GRAPH.html --heatmap HEATMAP.html --log LOG
+  or --samples-from-env to validate OXO_* metadata environment variables
 
 The upstream logic is kept verbatim: pairs restricted to high-relatedness
 edges, the connected components that are group-impure (or singletons) define
@@ -14,6 +15,8 @@ frame-encoded JSON (same encoding as the datavzrd variables files).
 """
 
 import argparse
+import json
+import pathlib
 import sys
 
 import polars as pl
@@ -21,7 +24,8 @@ import networkx as nx
 import altair as alt
 import pandas as pd
 
-import json
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from validate_metadata import metadata_from_env, sample_sheet_document  # noqa: E402
 
 
 def plot(pairs_path, samples_data, graph_out, heatmap_out):
@@ -159,7 +163,13 @@ def plot(pairs_path, samples_data, graph_out, heatmap_out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", required=True, help="somalier relate all.pairs.tsv")
-    parser.add_argument("--samples", required=True, help="JSON-encoded samples DataFrame")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--samples", help="JSON-encoded samples DataFrame")
+    source.add_argument(
+        "--samples-from-env",
+        action="store_true",
+        help="Validate OXO_* metadata environment variables and build the samples frame",
+    )
     parser.add_argument("--graph", required=True, help="Output graph HTML")
     parser.add_argument("--heatmap", required=True, help="Output heatmap HTML")
     parser.add_argument("--log", required=True, help="Log file (stderr redirect)")
@@ -168,7 +178,11 @@ def main():
     if args.log:
         sys.stderr = open(args.log, "w")
 
-    plot(args.pairs, json.loads(args.samples), args.graph, args.heatmap)
+    if args.samples_from_env:
+        samples_data = sample_sheet_document(metadata_from_env())
+    else:
+        samples_data = json.loads(args.samples)
+    plot(args.pairs, samples_data, args.graph, args.heatmap)
 
 
 if __name__ == "__main__":

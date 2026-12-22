@@ -4,7 +4,7 @@
 Minimal deterministic fixture: a tiny indexed population VCF.gz created with
 pysam (standing in for the cleaned population BCF; bcftools is not required)
 and an in-process/rule-shell parquet I/O stub backed by pickle because pyarrow
-is not installed on the local audit host.  The script logic, the PopulationDb
+is not installed on the local test host.  The script logic, the PopulationDb
 class, and the rendered rule shell are the real repository code.
 
 Assertions:

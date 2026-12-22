@@ -4,7 +4,10 @@ Port of the snakemake-wrapper-utils v9.14.0 utils/datavzrd wrapper (MIT,
 Copyright 2017, Johannes Koester), adapted to a plain argv interface:
 
   datavzrd.py TEMPLATE.yaml VARIABLES.json --output OUTDIR --log LOG \
-    [--spells-dir DIR]
+    [--spells-dir DIR] \
+    [--sample-id ID --group-name GROUP --sample-alias ALIAS \
+     --sample-platform PLATFORM --sample-purity PURITY --umi-read VALUE \
+     --datatype TYPE --calling MODE]
 
 VARIABLES.json carries the wrapper's `variables` dict (params, wildcards,
 input). Pandas DataFrames are encoded as {"columns": [...], "data": [...]}
@@ -13,6 +16,17 @@ upstream wrapper semantics (process_yaml with require_use_yte=True, then
 `datavzrd {processed} --output {output} --overwrite-output`). `--overwrite-output`
 keeps reruns (`--rerun`) idempotent: datavzrd refuses a non-empty output
 directory without it.
+
+The eight optional metadata flags fill the `__SAMPLE_ID__`, `__GROUP_NAME__`,
+`__SAMPLE_ALIAS__`, `__SAMPLE_PLATFORM__`, `__SAMPLE_PURITY__`,
+`__UMI_READ__`, `__DATATYPE__` and `__CALLING__` placeholders in the shipped
+variables templates (shared with the workflow sample metadata; values are
+validated through scripts/report_variables.py). When metadata flags are
+passed all eight are required and any unresolved template `__...__`
+placeholder fails closed; when none are passed the variables document must
+already be concrete (no remaining workflow tokens such as `__SAMPLE_ID__`),
+otherwise preparation fails closed instead of silently reaching the rendered
+report.
 
 --spells-dir is optional (default empty). When set, every datavzrd `spell`
 url in the yte-rendered report that is a version pattern
@@ -36,6 +50,11 @@ import tempfile
 import pandas as pd
 import yaml
 from yte import process_yaml
+
+try:
+    from report_variables import prepare_variables_document
+except ImportError:  # pragma: no cover - imported as scripts.datavzrd
+    from scripts.report_variables import prepare_variables_document
 
 DATA_FRAME_KEYS = {"samples", "group_annotations", "labels"}
 
@@ -238,10 +257,37 @@ def main():
         default="",
         help="Local datavzrd spells directory (empty = keep online resolution)",
     )
+    parser.add_argument("--sample-id", default=None, help="Sample identifier (__SAMPLE_ID__)")
+    parser.add_argument("--group-name", default=None, help="Sample group name (__GROUP_NAME__)")
+    parser.add_argument("--sample-alias", default=None, help="Sample alias (__SAMPLE_ALIAS__)")
+    parser.add_argument("--sample-platform", default=None, help="Sequencing platform (__SAMPLE_PLATFORM__)")
+    parser.add_argument("--sample-purity", default=None, help="Tumor purity 0.0-1.0 (__SAMPLE_PURITY__)")
+    parser.add_argument("--umi-read", default=None, help="UMI read value: fq1/fq2/both or empty (__UMI_READ__)")
+    parser.add_argument("--datatype", default=None, help="Sample datatype dna/rna (__DATATYPE__)")
+    parser.add_argument("--calling", default=None, help="Calling mode metadata (__CALLING__)")
     args = parser.parse_args()
 
+    metadata = {}
+    for key, value in (
+        ("sample_id", args.sample_id),
+        ("group_name", args.group_name),
+        ("sample_alias", args.sample_alias),
+        ("sample_platform", args.sample_platform),
+        ("sample_purity", args.sample_purity),
+        ("umi_read", args.umi_read),
+        ("datatype", args.datatype),
+        ("calling", args.calling),
+    ):
+        if value is not None:
+            metadata[key] = value
+
     with open(args.variables) as f:
-        variables = rebuild_variables(json.load(f))
+        raw_variables = json.load(f)
+    try:
+        raw_variables = prepare_variables_document(raw_variables, metadata or None)
+    except ValueError as exc:
+        raise SystemExit(f"datavzrd.py: {exc}") from None
+    variables = rebuild_variables(raw_variables)
 
     with tempfile.TemporaryDirectory(prefix="datavzrd-") as tmp_dir:
         with tempfile.NamedTemporaryFile(

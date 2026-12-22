@@ -12,14 +12,13 @@
 #   bcf_index                -> fusion::bcf_index_arriba_candidates (utils.smk instance)
 #
 # Deviations (details in README.md):
-#   * The sample wildcard freezes to SRR702070; the group wildcard of
-#     bcftools_concat_candidates freezes to SRR702070_group (the port's only
-#     group). get_arriba_group_candidates therefore resolves to the single
-#     sample's sorted BCF.
-#   * The upstream `use rule star_align with` override freezes to the port's
-#     merged reads (results/merged/SRR702070_R{1,2}.fastq.gz) and the read
-#     group "--outSAMattrRGline ID:SRR702070 SM:SRR702070 PL:ILLUMINA"
-#     (platform from config/samples.tsv); the fusion-tuned extra of
+#   * Sample and group paths are driven by config.sample_id and
+#     config.group_name (one sample per group in this port), so
+#     get_arriba_group_candidates resolves to the sample's sorted BCF.
+#   * The upstream `use rule star_align with` override uses the port's
+#     merged reads (results/merged/{config.sample_id}_R{1,2}.fastq.gz) and the read
+#     group "--outSAMattrRGline ID:{config.sample_id} SM:{config.sample_id} PL:{config.sample_platform}"
+#     (platform from config.sample_platform); the fusion-tuned extra of
 #     fusion_calling.smk is used verbatim (--outSAMtype BAM
 #     SortedByCoordinate ... --chimSegmentReadGapMax 3).
 #   * arriba freezes genome_build=GRCh38, default_blacklist=True,
@@ -40,7 +39,7 @@
 #   * Environment: star_index and star_align pin envs/star.yaml (star
 #     2.7.11b, from the v8.0.0 bio/star/align wrapper environment.yaml).
 #   * The group-concat candidate BCF is the endpoint of this module: with the
-#     group's `calling` metadata including "fusions" (and fusion_activate
+#     config.calling including "fusions" (and fusion_activate
 #     true) the candidates continue into the varlociraptor calling flow
 #     exactly as upstream (calling.smk get_candidate_calls for caller=arriba
 #     consumes this unfiltered group concat — see modules/calling.oxoflow).
@@ -52,6 +51,7 @@ name = "fusion"
 # STAR 2.7.11b genomeGenerate; directory output -> marker file.
 [[rules]]
 name = "star_index"
+depends_on = ["metadata::validate_metadata"]
 description = "Generate the STAR genome index (STAR 2.7.11b genomeGenerate wrapper)"
 when = "config.datatype == \"rna\" || config.fusion_activate"
 input = [
@@ -86,17 +86,18 @@ conda = "envs/star.yaml"
 # to stdout, ReadsPerGene is copied out of the tmpdir.
 [[rules]]
 name = "star_align"
+depends_on = ["metadata::validate_metadata"]
 description = "Align reads with STAR for RNA/fusion detection (STAR 2.7.11b align wrapper)"
 when = "config.datatype == \"rna\" || config.fusion_activate"
 input = [
-    "results/merged/SRR702070_R1.fastq.gz",
-    "results/merged/SRR702070_R2.fastq.gz",
+    "results/merged/{config.sample_id}_R1.fastq.gz",
+    "results/merged/{config.sample_id}_R2.fastq.gz",
     "resources/star_genome/.genome_complete",
     "resources/annotation.gtf",
 ]
 output = [
-    "results/mapped/star/SRR702070.bam",
-    "results/mapped/star/SRR702070.ReadsPerGene.tsv",
+    "results/mapped/star/{config.sample_id}.bam",
+    "results/mapped/star/{config.sample_id}.ReadsPerGene.tsv",
 ]
 shell = """
 set -euo pipefail
@@ -104,10 +105,10 @@ tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 STAR --runThreadN 12 \
   --genomeDir resources/star_genome \
-  --readFilesIn results/merged/SRR702070_R1.fastq.gz results/merged/SRR702070_R2.fastq.gz \
+  --readFilesIn results/merged/{config.sample_id}_R1.fastq.gz results/merged/{config.sample_id}_R2.fastq.gz \
   --readFilesCommand gunzip -c \
   --quantMode GeneCounts --sjdbGTFfile resources/annotation.gtf \
-  --outSAMattrRGline ID:SRR702070 SM:SRR702070 PL:ILLUMINA \
+  --outSAMattrRGline ID:"{config.sample_id}" SM:"{config.sample_id}" PL:"{config.sample_platform}" \
   --outSAMtype BAM SortedByCoordinate --chimSegmentMin 10 --chimOutType WithinBAM SoftClip \
   --chimJunctionOverhangMin 10 --chimScoreMin 1 --chimScoreDropMax 30 --chimScoreJunctionNonGTAG 0 \
   --chimScoreSeparation 1 --alignSJstitchMismatchNmax 5 -1 5 5 --chimSegmentReadGapMax 3 \
@@ -117,7 +118,7 @@ cat "$tmpdir/ReadsPerGene.out.tab" > {output[1]}
 test -s {output[0]}
 test -s {output[1]}
 """
-log = "logs/star/SRR702070.log"
+log = "logs/star/{config.sample_id}.log"
 
 [rules.resources]
 threads = 12
@@ -130,16 +131,17 @@ conda = "envs/star.yaml"
 # known_fusions, and the workflow's extra.
 [[rules]]
 name = "arriba"
+depends_on = ["metadata::validate_metadata"]
 description = "Call fusion candidates with Arriba (arriba v7.3.0 wrapper)"
 when = "config.fusion_activate"
 input = [
-    "results/mapped/star/SRR702070.bam",
+    "results/mapped/star/{config.sample_id}.bam",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
     "resources/annotation.gtf",
 ]
 output = [
-    "results/arriba/SRR702070.fusions.tsv",
-    "results/arriba/SRR702070.fusions.discarded.tsv",
+    "results/arriba/{config.sample_id}.fusions.tsv",
+    "results/arriba/{config.sample_id}.fusions.discarded.tsv",
 ]
 shell = """
 set -euo pipefail
@@ -149,19 +151,19 @@ if ! printf '%s\\n' "$arriba_vers" | grep -Eq '^[0-9]+(\\.[0-9]+)+$'; then
   echo "could not determine Arriba version from arriba -h (got: ${arriba_vers:-empty})" >&2
   exit 1
 fi
-arriba -x results/mapped/star/SRR702070.bam \
+arriba -x results/mapped/star/{config.sample_id}.bam \
   -a resources/genome.dna.homo_sapiens.GRCh38.111.fasta \
   -g resources/annotation.gtf \
   -b $CONDA_PREFIX/var/lib/arriba/blacklist_hg38_GRCh38_v${arriba_vers}.tsv.gz \
   -k $CONDA_PREFIX/var/lib/arriba/known_fusions_hg38_GRCh38_v${arriba_vers}.tsv.gz \
-  -o results/arriba/SRR702070.fusions.tsv \
-  -O results/arriba/SRR702070.fusions.discarded.tsv \
+  -o results/arriba/{config.sample_id}.fusions.tsv \
+  -O results/arriba/{config.sample_id}.fusions.discarded.tsv \
   -u -f no_genomic_support,genomic_support,no_coverage,mismatches,homopolymer,low_entropy,duplicates,min_support \
   2> {log}
 test -s {output[0]}
 test -s {output[1]}
 """
-log = "logs/arriba/SRR702070.log"
+log = "logs/arriba/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/arriba.yaml"
@@ -169,15 +171,16 @@ conda = "envs/arriba.yaml"
 # ---- upstream rule: annotate_exons ------------------------------------------
 [[rules]]
 name = "annotate_exons"
+depends_on = ["metadata::validate_metadata"]
 description = "Annotate exon numbers in the fusion table (annotate_exon_numbers.sh)"
 when = "config.fusion_activate"
 input = [
-    "results/arriba/SRR702070.fusions.tsv",
+    "results/arriba/{config.sample_id}.fusions.tsv",
     "resources/annotation.gtf",
 ]
-output = ["results/arriba/SRR702070.fusions.annotated.tsv"]
+output = ["results/arriba/{config.sample_id}.fusions.annotated.tsv"]
 shell = "annotate_exon_numbers.sh {input[0]} {input[1]} {output} 2> {log}"
-log = "logs/annotate_fusions/SRR702070.log"
+log = "logs/annotate_fusions/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/arriba.yaml"
@@ -185,16 +188,17 @@ conda = "envs/arriba.yaml"
 # ---- upstream rule: convert_fusions -----------------------------------------
 [[rules]]
 name = "convert_fusions"
+depends_on = ["metadata::validate_metadata"]
 description = "Convert the annotated fusion table to a VCF (convert_fusions_to_vcf.sh)"
 when = "config.fusion_activate"
 input = [
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
-    "results/arriba/SRR702070.fusions.annotated.tsv",
+    "results/arriba/{config.sample_id}.fusions.annotated.tsv",
 ]
-output = ["results/candidate-calls/arriba/SRR702070/SRR702070.vcf"]
+output = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.vcf"]
 shell = "convert_fusions_to_vcf.sh {input[0]} {input[2]} {output} 2> {log}"
-log = "logs/convert_fusions/SRR702070.log"
+log = "logs/convert_fusions/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/arriba.yaml"
@@ -203,17 +207,18 @@ conda = "envs/arriba.yaml"
 # bcftools sort v1.21.0 wrapper (mem_mb 8000 -> -m 8000M).
 [[rules]]
 name = "sort_arriba_calls"
+depends_on = ["metadata::validate_metadata"]
 description = "Sort the fusion candidate VCF (bcftools sort v1.21.0 wrapper)"
 when = "config.fusion_activate"
-input = ["results/candidate-calls/arriba/SRR702070/SRR702070.vcf"]
-output = ["results/candidate-calls/arriba/SRR702070/SRR702070.bcf"]
+input = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.vcf"]
+output = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf"]
 shell = """(set -euo pipefail
 tmpdir=$(mktemp -d)
 trap 'rm -rf "$tmpdir"' EXIT
 bcftools sort -m 8000M --output {output} --output-type b --temp-dir "$tmpdir" {input}
 test -s {output}) 2> {log}"""
 
-log = "logs/bcf-sort/SRR702070/SRR702070.log"
+log = "logs/bcf-sort/{config.sample_id}/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -225,12 +230,13 @@ conda = "envs/bcftools.yaml"
 # invisible in dry-run).
 [[rules]]
 name = "bcf_index_arriba_candidates"
+depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted fusion candidates (bcftools index)"
 when = "config.fusion_activate"
-input = ["results/candidate-calls/arriba/SRR702070/SRR702070.bcf"]
-output = ["results/candidate-calls/arriba/SRR702070/SRR702070.bcf.csi"]
+input = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf"]
+output = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf.csi"]
 shell = "bcftools index -f {input} 2> {log}"
-log = "logs/bcf-index/candidate-calls/arriba/SRR702070/SRR702070.log"
+log = "logs/bcf-index/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -239,15 +245,16 @@ conda = "envs/bcftools.yaml"
 # bcftools concat v1.21.0 wrapper with extra "-d exact -a".
 [[rules]]
 name = "bcftools_concat_candidates"
+depends_on = ["metadata::validate_metadata"]
 description = "Gather the group's fusion candidates (bcftools concat v1.21.0 wrapper, -d exact -a)"
 when = "config.fusion_activate"
 input = [
-    "results/candidate-calls/arriba/SRR702070/SRR702070.bcf",
-    "results/candidate-calls/arriba/SRR702070/SRR702070.bcf.csi",
+    "results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf",
+    "results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf.csi",
 ]
-output = ["results/candidate-calls/arriba/SRR702070_group/SRR702070_group.bcf"]
+output = ["results/candidate-calls/arriba/{config.group_name}/{config.group_name}.bcf"]
 shell = "bcftools concat --output {output} --output-type b -d exact -a {input[0]} 2> {log}"
-log = "logs/concat_candidates/SRR702070_group.log"
+log = "logs/concat_candidates/{config.group_name}.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
