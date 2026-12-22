@@ -269,15 +269,20 @@ Useful per-sample branches:
   before mapping; values outside `""`, `fq1`, `fq2`, `both` are rejected by
   `metadata::validate_metadata`.
 - **Custom scenario**: a non-empty `--arg scenario_file=/path/scenario.yaml`
-  is strictly validated against Varlociraptor's serde_yaml 0.8 scenario
-  contract and copied verbatim to `results/scenarios/<group_name>.yaml`.
+  is checked by a conservative Varlociraptor preflight and copied verbatim to
+  `results/scenarios/<group_name>.yaml`; Varlociraptor itself remains the
+  canonical runtime parser. The preflight validates YAML syntax, the Scenario/
+  Sample/Species/Contamination schema, event/expression formulas, VAF universe
+  strings/maps, inheritance variants, u32 ploidy values and duplicate keys.
   Top-level keys are limited to `expressions`, `events`, `samples` and
-  `species`; unknown fields (including in sample/species/contamination
-  mappings), YAML merge keys (`<<`) and UTF-8 BOMs are rejected because
-  yaml-rust 0.4.5 / serde_yaml 0.8 do not skip BOMs or apply merge keys and
-  deserialize into `deny_unknown_fields` structs. Inline anchors/aliases,
-  multi-line flow mappings, comments and document markers remain accepted;
-  malformed YAML is rejected. Sample and event keys must be YAML strings:
+  `species`; unknown fields, YAML merge keys (`<<`), UTF-8 BOMs and duplicate
+  fields/keys are rejected because yaml-rust 0.4.5 / serde_yaml 0.8 do not
+  skip BOMs or apply merge keys, deserialize into `deny_unknown_fields`
+  structs, and reject duplicate struct fields. Explicit `null` is accepted for
+  optional fields (`contamination`, `universe`, `ploidy`, `inheritance`,
+  `sex`, `species`, rates). Inline anchors/aliases, multi-line flow mappings,
+  comments and document markers remain accepted; malformed YAML and complex
+  non-scalar keys are rejected with clean validation errors. Sample and event keys must be YAML strings:
   sample keys must be exactly `sample_alias` and `normal` (quote
   numeric/keyword aliases such as `"123"` or `"true"`), and the six upstream
   default events (`somatic_tumor_low`, `somatic_tumor_medium`,
@@ -315,7 +320,7 @@ paths are driven by the `[config]` keys below.
 | `sample_alias` | `tumor` | sample alias in the scenario, VCF sample columns, report tables and MAF |
 | `sample_platform` | `ILLUMINA` | sequencing platform written to read-group `PL` fields and sample metadata; upstream enum (`CAPILLARY`, `LS454`, `ILLUMINA`, `SOLID`, `HELICOS`, `IONTORRENT`, `ONT`, `PACBIO`) plus port extensions `DNBSEQ`/`MGI` |
 | `sample_purity` | `1.0` | tumor purity in `[0, 1]`; scenario contamination fraction = `1.0 - purity` |
-| `scenario_file` | `""` | optional hand-authored scenario YAML validated against Varlociraptor's strict serde_yaml 0.8 schema (top keys `expressions`/`events`/`samples`/`species`; no BOM/merge keys/unknown fields) and copied verbatim to `results/scenarios/{group_name}.yaml`; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
+| `scenario_file` | `""` | optional hand-authored scenario YAML conservatively preflight-validated (YAML/schema, top keys `expressions`/`events`/`samples`/`species`, formulas/universes, inheritance/ploidy, duplicate keys; no BOM/merge keys/unknown fields) and copied verbatim to `results/scenarios/{group_name}.yaml`; Varlociraptor remains canonical runtime parser; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
 | `skip_ref_downloads` | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
 | `skip_pangenome_autoindex` | `false` | `true` skips `ref::pangenome_autoindex`; the five Giraffe index files must be staged at the declared `resources/pangenome.homo_sapiens.GRCh38.*` paths |
 | `delly_excluded_regions` | `""` | local copy of delly's excluded-regions BED; empty downloads the file pinned to commit `c985b9fc…`; a local path copies to `results/regions/human.hg38.delly_excluded.bed` without network |

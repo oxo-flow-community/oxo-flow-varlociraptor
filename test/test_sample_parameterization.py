@@ -8,10 +8,11 @@ scenario and report entry:
     gated branches) moves every command away from the default literals;
   * render_scenario.py renders the default scenario byte-identically, quotes
     YAML-ambiguous alias keys, honours sample_alias/sample_purity, validates
-    and copies custom scenario YAML strictly to Varlociraptor's serde_yaml 0.8
-    contract (inline anchors/aliases and multi-line flow accepted; BOM, merge
-    keys, unknown fields, malformed YAML and non-string keys rejected), and
-    rejects invalid purity/identifiers, wrong sample keys or missing default
+    and copies custom scenario YAML through the conservative Varlociraptor
+    preflight (formulas/universes, inheritance/ploidy, duplicate keys, explicit
+    null options; inline anchors/aliases and multi-line flow accepted; BOM,
+    merge keys, unknown fields, malformed YAML and non-string keys rejected),
+    and rejects invalid purity/identifiers, wrong sample keys or missing default
     events;
   * report_variables.py substitutes the datavzrd metadata tokens (without
     rescanning substituted values containing paired __), reproduces the prior
@@ -304,9 +305,11 @@ def check_render_scenario():
         "flow": (
             "---\n"
             "samples: {sampleA: {}, normal: {}}\n"
-            "events: {somatic_tumor_low: 'a', somatic_tumor_medium: 'b', "
-            "somatic_tumor_high: 'c', somatic_normal: 'd', germline_hom: 'e', "
-            "germline_het: 'f'}\n"
+            "events: {somatic_tumor_low: 'sampleA:]0.0,0.1[ & normal:0.0', "
+            "somatic_tumor_medium: 'sampleA:[0.1,0.3[ & normal:0.0', "
+            "somatic_tumor_high: 'sampleA:[0.3,1.0] & normal:0.0', "
+            "somatic_normal: 'normal:]0.0,0.5[', germline_hom: 'normal:1.0', "
+            "germline_het: 'normal:0.5'}\n"
         ),
         "inline_anchor": (
             "samples: &samples\n"
@@ -326,13 +329,53 @@ def check_render_scenario():
             "  normal: {}\n"
             "}\n"
             "events: {\n"
-            "  somatic_tumor_low: 'a',\n"
-            "  somatic_tumor_medium: 'b',\n"
-            "  somatic_tumor_high: 'c',\n"
-            "  somatic_normal: 'd',\n"
-            "  germline_hom: 'e',\n"
-            "  germline_het: 'f'\n"
+            "  somatic_tumor_low: 'sampleA:]0.0,0.1[ & normal:0.0',\n"
+            "  somatic_tumor_medium: 'sampleA:[0.1,0.3[ & normal:0.0',\n"
+            "  somatic_tumor_high: 'sampleA:[0.3,1.0] & normal:0.0',\n"
+            "  somatic_normal: 'normal:]0.0,0.5[',\n"
+            "  germline_hom: 'normal:1.0',\n"
+            "  germline_het: 'normal:0.5'\n"
             "}\n"
+        ),
+        "explicit_nulls": (
+            "samples:\n"
+            "  sampleA:\n"
+            "    contamination: null\n"
+            "    universe: null\n"
+            "    ploidy: null\n"
+            "    inheritance: null\n"
+            "    sex: null\n"
+            "    somatic-effective-mutation-rate: null\n"
+            "    germline-mutation-rate: null\n"
+            "  normal: {}\n"
+            + events
+            + "species: null\n"
+        ),
+        "species_null_fields": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n  heterozygosity: null\n"
+            "  germline-mutation-rate: null\n"
+            "  somatic-effective-mutation-rate: null\n"
+            "  ploidy: null\n  genome-size: null\n"
+        ),
+        "rich_schema": (
+            "samples:\n"
+            "  sampleA:\n"
+            "    resolution: 0.01\n"
+            "    universe: {all: \"0.0 | 1.0\", chr1: \"[0.0,1.0]\"}\n"
+            "    contamination: {by: normal, fraction: 0.2}\n"
+            "    inheritance: {clonal: {from: normal, somatic: true}}\n"
+            "    ploidy: {all: 2, chrX: 1}\n"
+            "    sex: female\n"
+            "  normal:\n"
+            "    inheritance: {mendelian: {from: [sampleA, normal]}}\n"
+            + events
+            + "expressions:\n"
+            "  reusable: \"sampleA:0.5\"\n"
+            "species:\n"
+            "  heterozygosity: 0.001\n"
+            "  variant-fractions: {indel: 0.01, mnv: 0.001, sv: 0.01}\n"
+            "  ploidy: {male: {all: 2}, female: 2}\n"
         ),
     }
     # R3-2: match Varlociraptor's serde_yaml 0.8 / deny_unknown_fields
@@ -406,6 +449,89 @@ def check_render_scenario():
             "  germline_hom: e\n  germline_het: f\n",
             "formula string",
         ),
+        "invalid_formula_bogus": (
+            CUSTOM_SCENARIO.replace(
+                'somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"',
+                'somatic_tumor_low: "bogus"', 1,
+            ),
+            "not a valid Varlociraptor formula",
+        ),
+        "invalid_formula_range": (
+            CUSTOM_SCENARIO.replace(
+                'somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"',
+                'somatic_tumor_low: "sampleA:not a valid range"', 1,
+            ),
+            "not a valid Varlociraptor formula",
+        ),
+        "invalid_expression_formula": (
+            CUSTOM_SCENARIO + "expressions:\n  bad: \"bogus\"\n",
+            "not a valid Varlociraptor formula",
+        ),
+        "invalid_universe_string": (
+            "samples:\n  sampleA: {universe: \"not a universe\"}\n"
+            "  normal: {}\n" + events,
+            "not a valid Varlociraptor VAF universe",
+        ),
+        "invalid_universe_empty": (
+            "samples:\n  sampleA: {universe: \"\"}\n"
+            "  normal: {}\n" + events,
+            "not a valid Varlociraptor VAF universe",
+        ),
+        "invalid_universe_map": (
+            "samples:\n  sampleA: {universe: {all: 123}}\n"
+            "  normal: {}\n" + events,
+            "VAF universe string",
+        ),
+        "invalid_inheritance_string": (
+            "samples:\n  sampleA: {inheritance: mendelean}\n"
+            "  normal: {}\n" + events,
+            "inheritance",
+        ),
+        "invalid_inheritance_clonal": (
+            "samples:\n  sampleA: {inheritance: {clonal: {from: normal}}}\n"
+            "  normal: {}\n" + events,
+            "missing field",
+        ),
+        "invalid_ploidy_negative": (
+            "samples:\n  sampleA: {ploidy: -2}\n  normal: {}\n" + events,
+            "ploidy",
+        ),
+        "invalid_ploidy_large": (
+            "samples:\n  sampleA: {ploidy: 4294967296}\n  normal: {}\n" + events,
+            "4294967295",
+        ),
+        "invalid_ploidy_map": (
+            "samples:\n  sampleA: {ploidy: {all: two}}\n  normal: {}\n" + events,
+            "unsigned 32-bit integer",
+        ),
+        "invalid_species_ploidy_string": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n  ploidy: \"2\"\n",
+            "unsigned 32-bit integer",
+        ),
+        "invalid_species_ploidy_float": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n  ploidy: 1.5\n",
+            "unsigned 32-bit integer",
+        ),
+        "duplicate_top_level_samples": (
+            "samples:\n  sampleA: {}\n  normal: {}\n"
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events,
+            "duplicate key",
+        ),
+        "duplicate_sample_field": (
+            "samples:\n  sampleA:\n    resolution: 0.01\n"
+            "    resolution: 0.1\n  normal: {}\n" + events,
+            "duplicate key",
+        ),
+        "complex_mapping_key": (
+            "samples:\n  ? [a, b]\n  : x\n  normal: {}\n" + events,
+            "complex mapping key",
+        ),
+        "cyclic_alias": (
+            "a: &a [*a]\nsamples:\n  sampleA: {}\n  normal: {}\n" + events,
+            "unknown top-level",
+        ),
     }
 
     with tempfile.TemporaryDirectory(prefix="render-scenario-") as tmp_name:
@@ -431,9 +557,12 @@ def check_render_scenario():
         quoted_numeric = (
             'samples:\n  "123": {}\n  normal: {}\n'
             "events:\n"
-            '  somatic_tumor_low: "a"\n  somatic_tumor_medium: "b"\n'
-            '  somatic_tumor_high: "c"\n  somatic_normal: "d"\n'
-            '  germline_hom: "e"\n  germline_het: "f"\n'
+            '  somatic_tumor_low: "123:]0.0,0.1[ & normal:0.0"\n'
+            '  somatic_tumor_medium: "123:[0.1,0.3[ & normal:0.0"\n'
+            '  somatic_tumor_high: "123:[0.3,1.0] & normal:0.0"\n'
+            '  somatic_normal: "normal:]0.0,0.5["\n'
+            '  germline_hom: "normal:1.0"\n'
+            '  germline_het: "normal:0.5"\n'
         )
         quoted_src = tmp / "quoted-numeric.yaml"
         quoted_src.write_text(quoted_numeric)
@@ -1012,7 +1141,9 @@ def check_guard_wiring():
     assert "calling::render_scenario" in readme
     assert "oxo-flow >= 0.17.0" in readme
     assert "oxo-flow >= 0.12.0" not in readme
-    assert "merge keys (`<<`) and UTF-8 BOMs are rejected" in readme
+    assert "conservative Varlociraptor preflight" in readme
+    assert "merge keys (`<<`), UTF-8 BOMs and duplicate" in readme
+    assert "Explicit `null` is accepted" in readme
     assert "merge keys ... are accepted" not in readme
     metadata = json.loads((ROOT / "metadata.json").read_text())
     assert metadata["installation"]["engine"].startswith("oxo-flow >= 0.17.0")

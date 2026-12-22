@@ -15,8 +15,9 @@ Usage:
       --output results/scenarios/GROUP.yaml [--scenario-file FILE]
 
 When --scenario-file is a non-empty path, that hand-authored scenario YAML is
-parsed and validated against Varlociraptor's serde_yaml 0.8 scenario contract
-and copied verbatim instead of rendering the default scenario. The purity
+checked by a conservative preflight aligned with Varlociraptor's scenario
+schema and parser rules and copied verbatim instead of rendering the default
+scenario. Varlociraptor remains the canonical runtime parser. The purity
 argument is validated in both modes. A custom scenario must define the sample
 keys `ALIAS` and `normal` as YAML strings (and no other sample keys) and the
 six default event names above; validation is fail-closed before the file is
@@ -24,17 +25,23 @@ copied. Generated sample keys are quoted whenever the plain alias would resolve
 as a non-string YAML scalar (numbers, booleans, null, etc.), while the shipped
 default scenario stays byte-identical.
 
-Strict Varlociraptor parity: top-level keys are restricted to `expressions`,
-`events`, `samples` and `species`; sample/species/contamination mappings reject
-unknown fields; UTF-8 BOM and YAML merge keys (`<<`) are rejected because
-yaml-rust 0.4.5 / serde_yaml 0.8 do not support them. Inline anchors, aliases,
-multi-line flow mappings and comments remain supported.
+Conservative Varlociraptor preflight: top-level keys are restricted to
+`expressions`, `events`, `samples` and `species`; sample/species/contamination
+mappings reject unknown fields; event/expression formulas and VAF universe
+strings/maps are checked against Varlociraptor's formula grammar; inheritance
+variants and u32 ploidy values are validated; duplicate keys/fields are
+rejected; UTF-8 BOM and YAML merge keys (`<<`) are rejected because yaml-rust
+0.4.5 / serde_yaml 0.8 do not support them; explicit null is accepted for
+optional fields. Inline anchors, aliases, multi-line flow mappings and comments
+remain supported. This is a fail-closed preflight, not a full reimplementation
+of Varlociraptor's parser or runtime semantics; Varlociraptor remains canonical.
 
 PyYAML (`python3-yaml` / `pyyaml`) is required for scenario validation on every
 calling::render_scenario run (both the generated default and custom files).
 """
 
 import argparse
+import collections.abc
 import json
 import pathlib
 import re
@@ -111,6 +118,20 @@ class _NoMergeSafeLoader(yaml.SafeLoader if yaml is not None else object):
         mapping = {}
         for key_node, value_node in node.value:
             key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, collections.abc.Hashable):
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"complex mapping key of type {type(key).__name__} is not supported "
+                    "(scalar keys only)",
+                    key_node.start_mark,
+                )
+            if key in mapping:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"duplicate key {key!r} (duplicate struct fields are rejected by "
+                    "Varlociraptor's serde structs)",
+                    key_node.start_mark,
+                )
             value = self.construct_object(value_node, deep=deep)
             mapping[key] = value
         return mapping
@@ -187,7 +208,13 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _reject_merge_keys(value, path="scenario"):
+def _reject_merge_keys(value, path="scenario", seen=None):
+    if seen is None:
+        seen = set()
+    if isinstance(value, (dict, list)):
+        if id(value) in seen:
+            return
+        seen.add(id(value))
     if isinstance(value, dict):
         for key, child in value.items():
             if key == "<<":
@@ -196,22 +223,394 @@ def _reject_merge_keys(value, path="scenario"):
                     f"{path} is not supported: Varlociraptor's serde_yaml 0.8 "
                     "does not apply YAML merge keys; expand the mapping explicitly"
                 )
-            _reject_merge_keys(child, f"{path}.{key}")
+            _reject_merge_keys(child, f"{path}.{key}", seen)
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            _reject_merge_keys(child, f"{path}[{index}]")
+            _reject_merge_keys(child, f"{path}[{index}]", seen)
+
+
+_IDENT_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]+")
+_VAF_TOKEN_RE = re.compile(r"(?:0\.\d+|1\.0)")
+_NUMBER_TOKEN_RE = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d*)?(?:[eE][+-]?\d+)?")
+_IUPAC_CHARS = set("ACGTRYSWKMBDHVN")
+_CMP_OPS = ("<=", "<", ">=", ">", "!=", "==")
+
+
+class _GrammarError(ValueError):
+    pass
+
+
+class _ScenarioGrammarParser:
+    """Small recursive-descent parser for Varlociraptor's formula.pest grammar.
+
+    Covers the `formula` and `universe` rules (sample:vaf/range/set, variant
+    IUPAC>A substitutions, $expression, comparisons, l2fc, true/false,
+    conjunctions/disjunctions/negations and parenthesized subformulas).
+    This is a conservative preflight check; Varlociraptor's pest parser remains
+    the canonical runtime parser.
+    """
+
+    def __init__(self, text):
+        self.text = text
+        self.pos = 0
+        self.length = len(text)
+
+    def _skip(self):
+        while self.pos < self.length:
+            if self.text[self.pos] == " ":
+                self.pos += 1
+            elif self.text.startswith("/*", self.pos):
+                end = self.text.find("*/", self.pos + 2)
+                if end < 0:
+                    raise _GrammarError("unterminated /* comment")
+                self.pos = end + 2
+            else:
+                break
+
+    def _expect_char(self, char):
+        self._skip()
+        if self.pos < self.length and self.text[self.pos] == char:
+            self.pos += 1
+            return
+        raise _GrammarError(f"expected {char!r}")
+
+    def _expect_any(self, chars):
+        self._skip()
+        if self.pos < self.length and self.text[self.pos] in chars:
+            char = self.text[self.pos]
+            self.pos += 1
+            return char
+        raise _GrammarError(f"expected one of {chars!r}")
+
+    def _match_regex(self, pattern):
+        self._skip()
+        match = pattern.match(self.text, self.pos)
+        if not match:
+            raise _GrammarError(f"expected {pattern.pattern}")
+        self.pos = match.end()
+        return match.group(0)
+
+    def _identifier(self):
+        return self._match_regex(_IDENT_TOKEN_RE)
+
+    def _vaf(self):
+        return self._match_regex(_VAF_TOKEN_RE)
+
+    def _vafrange(self):
+        self._expect_any("[]")
+        self._vaf()
+        self._expect_char(",")
+        self._vaf()
+        self._expect_any("[]")
+
+    def _vafset(self):
+        self._expect_char("{")
+        self._vaf()
+        self._expect_char(",")
+        self._vaf()
+        while True:
+            save = self.pos
+            try:
+                self._expect_char(",")
+                self._vaf()
+            except _GrammarError:
+                self.pos = save
+                break
+        self._expect_char("}")
+
+    def _vafdef(self):
+        return self._choice([self._vaf, self._vafrange, self._vafset])
+
+    def _choice(self, methods):
+        start = self.pos
+        last_error = None
+        for method in methods:
+            self.pos = start
+            try:
+                return method()
+            except _GrammarError as exc:
+                last_error = exc
+        self.pos = start
+        raise last_error or _GrammarError("no alternative matched")
+
+    def _sample_vafdef(self):
+        self._identifier()
+        self._expect_char(":")
+        return self._choice([self._vaf, self._vafrange, self._vafset])
+
+    def _variant(self):
+        self._skip()
+        if self.pos >= self.length or self.text[self.pos] not in _IUPAC_CHARS:
+            raise _GrammarError("expected IUPAC base")
+        self.pos += 1
+        self._expect_char(">")
+        self._skip()
+        if self.pos >= self.length or self.text[self.pos] not in _IUPAC_CHARS:
+            raise _GrammarError("expected IUPAC base")
+        self.pos += 1
+
+    def _expression(self):
+        self._expect_char("$")
+        self._identifier()
+
+    def _compare_op(self):
+        self._skip()
+        for op in _CMP_OPS:
+            if self.text.startswith(op, self.pos):
+                self.pos += len(op)
+                return
+        raise _GrammarError("expected comparison operator")
+
+    def _compare(self):
+        self._identifier()
+        self._compare_op()
+        self._identifier()
+
+    def _lfc(self):
+        self._skip()
+        word = "l2fc"
+        if not self.text.startswith(word, self.pos):
+            raise _GrammarError("expected l2fc")
+        self.pos += len(word)
+        self._expect_char("(")
+        self._identifier()
+        self._expect_char(",")
+        self._identifier()
+        self._expect_char(")")
+        self._compare_op()
+        self._match_regex(_NUMBER_TOKEN_RE)
+
+    def _parenthesized(self, method):
+        self._expect_char("(")
+        method()
+        self._expect_char(")")
+
+    def _negation(self):
+        self._expect_char("!")
+        self._subformula()
+
+    def _literal(self, word):
+        self._skip()
+        if self.text.startswith(word, self.pos):
+            self.pos += len(word)
+            return
+        raise _GrammarError(f"expected {word}")
+
+    def _conjunction(self):
+        self._subformula()
+        self._expect_char("&")
+        self._subformula()
+        while True:
+            save = self.pos
+            try:
+                self._expect_char("&")
+                self._subformula()
+            except _GrammarError:
+                self.pos = save
+                break
+
+    def _disjunction(self):
+        self._subformula()
+        self._expect_char("|")
+        self._subformula()
+        while True:
+            save = self.pos
+            try:
+                self._expect_char("|")
+                self._subformula()
+            except _GrammarError:
+                self.pos = save
+                break
+
+    def _subformula(self):
+        return self._choice([
+            self._variant,
+            self._sample_vafdef,
+            lambda: self._parenthesized(self._conjunction),
+            lambda: self._parenthesized(self._disjunction),
+            self._negation,
+            self._expression,
+            self._compare,
+            self._lfc,
+            lambda: self._parenthesized(self._subformula),
+        ])
+
+    def parse_formula(self):
+        self._skip()
+        self._choice([
+            self._conjunction,
+            self._disjunction,
+            self._negation,
+            self._sample_vafdef,
+            self._variant,
+            self._expression,
+            self._compare,
+            self._lfc,
+            lambda: self._literal("false"),
+            lambda: self._literal("true"),
+        ])
+        self._skip()
+        if self.pos != self.length:
+            raise _GrammarError(f"unexpected trailing text at {self.pos}")
+
+    def parse_universe(self):
+        self._skip()
+        self._vafdef()
+        while True:
+            save = self.pos
+            try:
+                self._expect_char("|")
+                self._vafdef()
+            except _GrammarError:
+                self.pos = save
+                break
+        self._skip()
+        if self.pos != self.length:
+            raise _GrammarError(f"unexpected trailing text at {self.pos}")
+
+
+def _validate_formula_string(text, path):
+    try:
+        _ScenarioGrammarParser(text).parse_formula()
+    except (_GrammarError, RecursionError) as exc:
+        raise MetadataError(
+            f"scenario YAML {path} is not a valid Varlociraptor formula "
+            f"({exc}): {text!r}"
+        ) from None
+    return text
+
+
+def _validate_universe_string(text, path):
+    try:
+        _ScenarioGrammarParser(text).parse_universe()
+    except (_GrammarError, RecursionError) as exc:
+        raise MetadataError(
+            f"scenario YAML {path} is not a valid Varlociraptor VAF universe "
+            f"({exc}): {text!r}"
+        ) from None
+    return text
+
+
+def _validate_universe_value(value, path):
+    if value is None:
+        return
+    if isinstance(value, str):
+        _validate_universe_string(value, path)
+        return
+    if isinstance(value, dict):
+        if not value:
+            return
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise MetadataError(f"scenario YAML {path} contig keys must be strings")
+            if not isinstance(child, str):
+                raise MetadataError(
+                    f"scenario YAML {path}.{key} must be a VAF universe string, "
+                    f"got {type(child).__name__}"
+                )
+            _validate_universe_string(child, f"{path}.{key}")
+        return
+    raise MetadataError(
+        f"scenario YAML {path} must be a VAF universe string or contig mapping"
+    )
+
+
+def _validate_u32(value, path):
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise MetadataError(f"scenario YAML {path} must be an unsigned 32-bit integer, got {value!r}")
+    if not 0 <= value <= 4294967295:
+        raise MetadataError(f"scenario YAML {path} must be in [0, 4294967295], got {value!r}")
+    return value
+
+
+def _validate_ploidy(value, path, seen=None):
+    if seen is None:
+        seen = set()
+    if isinstance(value, dict):
+        if id(value) in seen:
+            raise MetadataError(f"scenario YAML {path} contains a cyclic mapping")
+        seen.add(id(value))
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise MetadataError(f"scenario YAML {path} contig keys must be strings")
+            _validate_u32(child, f"{path}.{key}")
+        return
+    _validate_u32(value, path)
+
+
+def _validate_sex_ploidy(value, path, seen=None):
+    if seen is None:
+        seen = set()
+    if isinstance(value, dict):
+        if id(value) in seen:
+            raise MetadataError(f"scenario YAML {path} contains a cyclic mapping")
+        seen.add(id(value))
+        if not value:
+            return
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise MetadataError(f"scenario YAML {path} keys must be strings")
+            if isinstance(child, dict):
+                _validate_ploidy(child, f"{path}.{key}", seen)
+            else:
+                _validate_u32(child, f"{path}.{key}")
+        return
+    _validate_u32(value, path)
+
+
+def _validate_inheritance(value, path):
+    if not isinstance(value, dict) or len(value) != 1:
+        raise MetadataError(
+            f"scenario YAML {path} must be a mapping with exactly one of "
+            "mendelian/clonal/subclonal"
+        )
+    variant, payload = next(iter(value.items()))
+    if variant not in ("mendelian", "clonal", "subclonal"):
+        raise MetadataError(
+            f"scenario YAML {path} has unknown inheritance variant {variant!r}; "
+            "expected mendelian, clonal or subclonal"
+        )
+    if not isinstance(payload, dict):
+        raise MetadataError(f"scenario YAML {path}.{variant} must be a mapping")
+    allowed = {
+        "mendelian": {"from"},
+        "clonal": {"from", "somatic"},
+        "subclonal": {"from"},
+    }[variant]
+    unknown = sorted(str(key) for key in payload if key not in allowed)
+    if unknown:
+        raise MetadataError(
+            f"scenario YAML {path}.{variant} has unknown field(s): " + ", ".join(unknown)
+        )
+    missing = sorted(allowed - set(payload))
+    if missing:
+        raise MetadataError(
+            f"scenario YAML {path}.{variant} is missing field(s): " + ", ".join(missing)
+        )
+    if variant == "mendelian":
+        parents = payload["from"]
+        if not (isinstance(parents, list) and len(parents) == 2
+                and all(isinstance(parent, str) and parent for parent in parents)):
+            raise MetadataError(
+                f"scenario YAML {path}.mendelian.from must be a two-element list of sample names"
+            )
+    else:
+        if not isinstance(payload["from"], str) or not payload["from"]:
+            raise MetadataError(f"scenario YAML {path}.{variant}.from must be a sample name string")
+    if variant == "clonal" and not isinstance(payload["somatic"], bool):
+        raise MetadataError(f"scenario YAML {path}.clonal.somatic must be a boolean")
 
 
 def _formula_text(value, path):
-    """Validate a Formula field (serde_yaml deserializes from a scalar string)."""
+    """Validate a Formula field against Varlociraptor's formula grammar."""
     if isinstance(value, str):
-        if not value.strip():
-            raise MetadataError(f"scenario YAML {path} must be a non-empty formula string")
-        return value
+        return _validate_formula_string(value, path)
     if isinstance(value, bool):
-        return "true" if value else "false"
+        text = "true" if value else "false"
+        return _validate_formula_string(text, path)
     if _is_number(value):
-        return str(value)
+        text = str(value)
+        return _validate_formula_string(text, path)
     raise MetadataError(f"scenario YAML {path} must be a formula string, got {type(value).__name__}")
 
 
@@ -227,30 +626,31 @@ def _validate_sample(sample_name, sample):
             + ", ".join(unknown)
             + "; allowed fields: " + ", ".join(sorted(SAMPLE_KEYS))
         )
-    if "contamination" in sample:
+    base_path = f"samples.{sample_name}"
+    if sample.get("contamination") is not None:
         contamination = sample["contamination"]
         if not isinstance(contamination, dict):
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.contamination must be a mapping"
+                f"scenario YAML {base_path}.contamination must be a mapping or null"
             )
         unknown = sorted(str(k) for k in contamination if k not in CONTAMINATION_KEYS)
         if unknown:
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.contamination has unknown field(s): "
+                f"scenario YAML {base_path}.contamination has unknown field(s): "
                 + ", ".join(unknown)
             )
         if "by" not in contamination or "fraction" not in contamination:
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.contamination requires 'by' and 'fraction'"
+                f"scenario YAML {base_path}.contamination requires 'by' and 'fraction'"
             )
         if not isinstance(contamination["by"], str) or not contamination["by"]:
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.contamination.by must be a sample name string"
+                f"scenario YAML {base_path}.contamination.by must be a sample name string"
             )
         fraction = contamination["fraction"]
         if not _is_number(fraction) or not 0.0 <= fraction <= 1.0:
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.contamination.fraction must be a number in [0, 1]"
+                f"scenario YAML {base_path}.contamination.fraction must be a number in [0, 1]"
             )
     if "resolution" in sample:
         resolution = sample["resolution"]
@@ -259,45 +659,40 @@ def _validate_sample(sample_name, sample):
                 resolution_value = float(resolution)
             except ValueError:
                 raise MetadataError(
-                    f"scenario YAML samples.{sample_name}.resolution must be a number in (0, 1)"
+                    f"scenario YAML {base_path}.resolution must be a number in (0, 1)"
                 ) from None
         elif _is_number(resolution):
             resolution_value = float(resolution)
         else:
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.resolution must be a number in (0, 1)"
+                f"scenario YAML {base_path}.resolution must be a number in (0, 1)"
             )
         if not 0.0 < resolution_value < 1.0:
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.resolution must be in (0, 1)"
+                f"scenario YAML {base_path}.resolution must be in (0, 1)"
             )
     if "universe" in sample:
-        universe = sample["universe"]
-        if not (isinstance(universe, str) or isinstance(universe, dict)):
-            raise MetadataError(
-                f"scenario YAML samples.{sample_name}.universe must be a string or mapping"
-            )
+        _validate_universe_value(sample["universe"], f"{base_path}.universe")
     for rate_key in ("somatic-effective-mutation-rate", "germline-mutation-rate"):
-        if rate_key in sample and not _is_number(sample[rate_key]):
+        if rate_key in sample and sample[rate_key] is not None and not _is_number(sample[rate_key]):
             raise MetadataError(
-                f"scenario YAML samples.{sample_name}.{rate_key} must be a number"
+                f"scenario YAML {base_path}.{rate_key} must be a number or null"
             )
-    if "ploidy" in sample and not (
-        isinstance(sample["ploidy"], int) and not isinstance(sample["ploidy"], bool)
-        or isinstance(sample["ploidy"], dict)
-    ):
-        raise MetadataError(f"scenario YAML samples.{sample_name}.ploidy must be an integer or mapping")
-    if "inheritance" in sample and not isinstance(sample["inheritance"], (str, dict)):
-        raise MetadataError(f"scenario YAML samples.{sample_name}.inheritance must be a string or mapping")
-    if "sex" in sample and not isinstance(sample["sex"], str):
-        raise MetadataError(f"scenario YAML samples.{sample_name}.sex must be a string")
+    if "ploidy" in sample and sample["ploidy"] is not None:
+        _validate_ploidy(sample["ploidy"], f"{base_path}.ploidy")
+    if "inheritance" in sample and sample["inheritance"] is not None:
+        _validate_inheritance(sample["inheritance"], f"{base_path}.inheritance")
+    if "sex" in sample and sample["sex"] is not None and not isinstance(sample["sex"], str):
+        raise MetadataError(f"scenario YAML {base_path}.sex must be a string or null")
     if "fragment_end_bias" in sample and not isinstance(sample["fragment_end_bias"], bool):
-        raise MetadataError(f"scenario YAML samples.{sample_name}.fragment_end_bias must be a boolean")
+        raise MetadataError(f"scenario YAML {base_path}.fragment_end_bias must be a boolean")
 
 
 def _validate_species(species):
+    if species is None:
+        return
     if not isinstance(species, dict):
-        raise MetadataError("scenario YAML species must be a mapping")
+        raise MetadataError("scenario YAML species must be a mapping or null")
     unknown = sorted(str(key) for key in species if key not in SPECIES_KEYS)
     if unknown:
         raise MetadataError(
@@ -309,8 +704,8 @@ def _validate_species(species):
         "somatic-effective-mutation-rate",
         "genome-size",
     ):
-        if key in species and not _is_number(species[key]):
-            raise MetadataError(f"scenario YAML species.{key} must be a number")
+        if key in species and species[key] is not None and not _is_number(species[key]):
+            raise MetadataError(f"scenario YAML species.{key} must be a number or null")
     if "variant-fractions" in species:
         fractions = species["variant-fractions"]
         if not isinstance(fractions, dict):
@@ -326,19 +721,22 @@ def _validate_species(species):
                 raise MetadataError(
                     f"scenario YAML species.variant-fractions.{key} must be a number"
                 )
-    if "ploidy" in species and not isinstance(species["ploidy"], (int, float, dict, str)):
-        raise MetadataError("scenario YAML species.ploidy must be a number, string or mapping")
+    if "ploidy" in species and species["ploidy"] is not None:
+        _validate_sex_ploidy(species["ploidy"], "species.ploidy")
 
 
 def validate_scenario_text(text, alias):
-    """Fail closed unless a scenario matches Varlociraptor's scenario contract.
+    """Fail closed unless a scenario passes the conservative Varlociraptor preflight.
 
-    Uses a no-merge PyYAML SafeLoader: anchors/aliases, comments and multi-line
-    flow mappings are parsed as YAML, while UTF-8 BOMs, YAML merge keys,
-    unknown top-level fields, unknown sample/species/contamination fields and
-    malformed YAML are rejected before copying. Varlociraptor's serde_yaml 0.8
-    (yaml-rust 0.4.5) does not skip BOMs or apply merge keys, and its Scenario
-    and Sample structs use deny_unknown_fields.
+    Uses a no-merge, duplicate-rejecting PyYAML SafeLoader: anchors/aliases,
+    comments and multi-line flow mappings are parsed as YAML, while UTF-8
+    BOMs, YAML merge keys, duplicate keys, complex keys, unknown top-level/
+    sample/species/contamination fields, malformed formulas/universes,
+    malformed inheritance/ploidy values and invalid schemas are rejected
+    before copying. Explicit null is allowed for Option fields. This is a
+    conservative preflight, not a full reimplementation of Varlociraptor's
+    serde_yaml 0.8/pest parsers; Varlociraptor remains the canonical runtime
+    parser.
     """
     if yaml is None:
         raise MetadataError(
@@ -352,8 +750,8 @@ def validate_scenario_text(text, alias):
         )
     try:
         data = yaml.load(text, Loader=_NoMergeSafeLoader)
-    except yaml.YAMLError as exc:
-        detail = str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__
+    except (yaml.YAMLError, RecursionError) as exc:
+        detail = " ".join(str(exc).split()) if str(exc) else exc.__class__.__name__
         raise MetadataError(f"scenario YAML could not be parsed: {detail}") from None
 
     _reject_merge_keys(data)

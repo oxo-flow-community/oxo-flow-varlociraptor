@@ -50,8 +50,10 @@ name = "calling"
 # ---- upstream rule: render_scenario ----------------------------------------
 # Renders the scenario for config.sample_alias / config.sample_purity, or
 # validates and copies a configured custom scenario_file verbatim. Both
-# generated and custom scenarios are validated by scripts/render_scenario.py
-# (sample keys, default six events, purity 0..1; PyYAML). The renderer script
+# generated and custom scenarios are checked by scripts/render_scenario.py
+# (conservative preflight: sample keys, default six events, schema/formulas/
+# universes/inheritance/ploidy/duplicate keys, purity 0..1; PyYAML;
+# Varlociraptor remains canonical parser). The renderer script
 # is a declared input; the optional custom scenario is added through
 # expand_inputs (zero inputs when scenario_file is empty, so no empty input
 # path is declared and lint W020/W031 stay clean; the engine logs a zero-input

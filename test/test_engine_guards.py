@@ -46,6 +46,22 @@ events:
   germline_het: "normal:0.5"
 """
 
+NULL_OPTIONALS_SCENARIO = CUSTOM_SCENARIO.replace(
+    "    contamination:\n      by: normal\n      fraction: 0.5\n",
+    "    contamination: null\n"
+    "    universe: null\n"
+    "    ploidy: null\n"
+    "    inheritance: null\n"
+    "    sex: null\n"
+    "    somatic-effective-mutation-rate: null\n"
+    "    germline-mutation-rate: null\n",
+    1,
+).replace(
+    "  normal:\n    resolution: 0.1\n",
+    "  normal:\n    resolution: 0.1\n    contamination: null\n",
+    1,
+) + "species: null\n"
+
 IGNORE = shutil.ignore_patterns(
     ".git", ".oxo-flow", "results", "logs", "__pycache__", "*.pyc"
 )
@@ -177,6 +193,16 @@ def check_invalidation(repo, env):
         assert proc.returncode == 0, (weird_name, proc.stdout, proc.stderr)
         assert scenario.read_text() == CUSTOM_SCENARIO, weird_name
 
+    # 2c. R4-2: explicit null for optional fields is valid upstream and accepted.
+    null_scenario = repo / "null-optionals.yaml"
+    null_scenario.write_text(NULL_OPTIONALS_SCENARIO)
+    proc = run_target(
+        repo, env, "sample_alias=sampleA", "sample_purity=0.5",
+        "scenario_file=" + str(null_scenario),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert scenario.read_text() == NULL_OPTIONALS_SCENARIO
+
     # 3. Invalid custom scenario is rejected; no stale output survives.
     custom.write_text(CUSTOM_SCENARIO.replace(
         "  sampleA:\n", "  wrongAlias:\n", 1
@@ -192,6 +218,20 @@ def check_invalidation(repo, env):
         ("samples: {sampleA: {}, normal: {}\n", "could not be parsed"),
         ("\ufeff" + CUSTOM_SCENARIO, "UTF-8 BOM"),
         ("foo: 1\n" + CUSTOM_SCENARIO, "unknown top-level"),
+        (
+            CUSTOM_SCENARIO.replace(
+                'somatic_tumor_low: "sampleA:]0.0,0.1[ & normal:0.0"',
+                'somatic_tumor_low: "bogus"', 1,
+            ),
+            "not a valid Varlociraptor formula",
+        ),
+        (
+            CUSTOM_SCENARIO.replace(
+                "    resolution: 0.01\n",
+                "    resolution: 0.01\n    resolution: 0.1\n", 1,
+            ),
+            "duplicate key",
+        ),
     ]
     for content, expected in invalid_custom:
         custom.write_text(content)
