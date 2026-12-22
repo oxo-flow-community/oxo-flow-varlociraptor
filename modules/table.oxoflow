@@ -23,9 +23,9 @@
 #     frequency"; the default annotation_fields also include SWISSPROT
 #     (upstream common.smk sort_order), which the datavzrd linkouts.js
 #     AlphaMissense linkout consumes via row.swissprot.
-#   * The fusions twin is gated on the group's `calling` metadata like the
-#     filtering/calling fusions continuation (default calling="variants"
-#     keeps it SkippedByWhen). Its expression/header are the exact 23 columns
+#   * The fusions twin is gated on config.calling like the filtering/calling
+#     fusions continuation (default calling="variants" keeps it
+#     SkippedByWhen). Its expression/header are the exact 23 columns
 #     produced by get_vembrane_config for calling_type=fusions with the
 #     default config: the ANN fields drop out (fusions records carry no ANN
 #     annotation) and INFO['EVENT'] drops out (it is consumed by
@@ -39,17 +39,17 @@ name = "table"
 name = "vembrane_table"
 description = "Render the variants table with vembrane (vembrane table --output-fmt parquet)"
 input = [
-    "results/final-calls/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.normal-probs.bcf",
-    "results/scenarios/SRR702070_group.yaml",
+    "results/final-calls/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.normal-probs.bcf",
+    "results/scenarios/{config.group_name}.yaml",
 ]
-output = ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.fdr-controlled.parquet"]
+output = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.parquet"]
 shell = """
 vembrane table --wide --output-fmt parquet --header \
-  "symbol, impact, hgvsp, hgvsc, consequence, clinical significance, max population frequency, exon, revel, chromosome, position, reference allele, alternative allele, protein position, protein alteration (short), canonical, mane_plus_clinical, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, tumor: allele frequency, tumor: allele frequency distribution, tumor: read depth, tumor: observations, id, gene, hgvsg, feature, swissprot, end position" \
-  "ANN['SYMBOL'], ANN['IMPACT'], ANN['HGVSp'], ANN['HGVSc'], ANN['Consequence'], ANN['CLIN_SIG'], ANN['MAX_AF'], ANN['EXON'].raw, ANN['REVEL'], CHROM, POS, REF, ALT, ANN['Protein_position'].raw, ANN['Amino_acids'], ANN['CANONICAL'], ANN['MANE_PLUS_CLINICAL'], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['tumor'], FORMAT['AFD']['tumor'], FORMAT['DP']['tumor'], FORMAT['OBS']['tumor'], ID, ANN['Gene'], ANN['HGVSg'], ANN['Feature'], ANN['SWISSPROT'], INFO['END']" \
+  "symbol, impact, hgvsp, hgvsc, consequence, clinical significance, max population frequency, exon, revel, chromosome, position, reference allele, alternative allele, protein position, protein alteration (short), canonical, mane_plus_clinical, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, {config.sample_alias}: allele frequency, {config.sample_alias}: allele frequency distribution, {config.sample_alias}: read depth, {config.sample_alias}: observations, id, gene, hgvsg, feature, swissprot, end position" \
+  "ANN['SYMBOL'], ANN['IMPACT'], ANN['HGVSp'], ANN['HGVSc'], ANN['Consequence'], ANN['CLIN_SIG'], ANN['MAX_AF'], ANN['EXON'].raw, ANN['REVEL'], CHROM, POS, REF, ALT, ANN['Protein_position'].raw, ANN['Amino_acids'], ANN['CANONICAL'], ANN['MANE_PLUS_CLINICAL'], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['{config.sample_alias}'], FORMAT['AFD']['{config.sample_alias}'], FORMAT['DP']['{config.sample_alias}'], FORMAT['OBS']['{config.sample_alias}'], ID, ANN['Gene'], ANN['HGVSg'], ANN['Feature'], ANN['SWISSPROT'], INFO['END']" \
   {input[0]} --output {output} 2> {log}
 """
-log = "logs/vembrane-table/SRR702070_group.some_id.variants.parquet.log"
+log = "logs/vembrane-table/{config.group_name}.some_id.variants.parquet.log"
 
 [rules.environment]
 conda = "envs/vembrane.yaml"
@@ -58,24 +58,24 @@ conda = "envs/vembrane.yaml"
 # get_vembrane_config for calling_type=fusions with the default config:
 # scenario events (somatic_tumor_low/medium/high, somatic_normal,
 # germline_hom, germline_het) -> 8 sorted prob columns; the ANN.* fields and
-# INFO['EVENT'] of the variants instance drop out (see module header). Alias
-# frozen to "tumor" (default sample metadata).
+# INFO['EVENT'] of the variants instance drop out (see module header). Column
+# labels and FORMAT sample keys use config.sample_alias (default "tumor").
 [[rules]]
 name = "vembrane_table_fusions"
 description = "Render the fusions table with vembrane (vembrane table --output-fmt parquet)"
-when = "wildcard.calling == \"fusions\" || wildcard.calling == \"variants,fusions\""
+when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = [
-    "results/final-calls/{group}/{group}.some_id.fusions.fdr-controlled.normal-probs.bcf",
-    "results/scenarios/{group}.yaml",
+    "results/final-calls/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.normal-probs.bcf",
+    "results/scenarios/{config.group_name}.yaml",
 ]
-output = ["results/tables/{group}/{group}.some_id.fusions.fdr-controlled.parquet"]
+output = ["results/tables/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.parquet"]
 shell = """
 vembrane table --wide --output-fmt parquet --header \
-  "chromosome, position, reference allele, alternative allele, feature_name, feature_id, exon, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, tumor: allele frequency, tumor: allele frequency distribution, tumor: read depth, mateid, tumor: short ref observations, tumor: short alt observations, tumor: observations, id, end position" \
-  "CHROM, POS, REF, ALT, INFO['GENE_NAME'], INFO['GENE_ID'], INFO['EXON_NUMBER'][0], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['tumor'], FORMAT['AFD']['tumor'], FORMAT['DP']['tumor'], INFO['MATEID'][0], FORMAT['SROBS']['tumor'], FORMAT['SAOBS']['tumor'], FORMAT['OBS']['tumor'], ID, INFO['END']" \
+  "chromosome, position, reference allele, alternative allele, feature_name, feature_id, exon, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, {config.sample_alias}: allele frequency, {config.sample_alias}: allele frequency distribution, {config.sample_alias}: read depth, mateid, {config.sample_alias}: short ref observations, {config.sample_alias}: short alt observations, {config.sample_alias}: observations, id, end position" \
+  "CHROM, POS, REF, ALT, INFO['GENE_NAME'], INFO['GENE_ID'], INFO['EXON_NUMBER'][0], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['{config.sample_alias}'], FORMAT['AFD']['{config.sample_alias}'], FORMAT['DP']['{config.sample_alias}'], INFO['MATEID'][0], FORMAT['SROBS']['{config.sample_alias}'], FORMAT['SAOBS']['{config.sample_alias}'], FORMAT['OBS']['{config.sample_alias}'], ID, INFO['END']" \
   {input[0]} --output {output} 2> {log}
 """
-log = "logs/vembrane-table/{group}.some_id.fusions.parquet.log"
+log = "logs/vembrane-table/{config.group_name}.some_id.fusions.parquet.log"
 
 [rules.environment]
 conda = "envs/vembrane.yaml"

@@ -35,7 +35,7 @@ name = "annotation"
 name = "annotate_variants"
 description = "Annotate final calls with VEP (--everything --check_existing --hgvsg, LoFtool + REVEL plugins)"
 input = [
-    "results/calls/varlociraptor/SRR702070_group/SRR702070_group.variants.0.bcf",
+    "results/calls/varlociraptor/{config.group_name}/{config.group_name}.variants.0.bcf",
     "resources/vep/cache/.cache_complete",
     "resources/vep/plugins/.plugins_complete",
     "resources/revel_scores.tsv.gz",
@@ -44,8 +44,8 @@ input = [
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
 ]
 output = [
-    "results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf",
-    "results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.stats.html",
+    "results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf",
+    "results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.stats.html",
 ]
 # --rerun safety: remove stale declared outputs first, pass --force_overwrite
 # (VEP refuses an existing --stats_file), and run under set -euo pipefail so
@@ -64,7 +64,7 @@ bcftools view '{input[0]}' | \
    --output_file STDOUT --stats_file {output[1]} \
  | bcftools view -Ob > {output[0]}) 2> {log}
 """
-log = "logs/vep/SRR702070_group.variants.0.annotate.log"
+log = "logs/vep/{config.group_name}.variants.0.annotate.log"
 
 [rules.resources]
 threads = 4
@@ -78,19 +78,19 @@ conda = "envs/vep.yaml"
 name = "annotate_vcfs"
 description = "Annotate VEP-annotated calls with known variants (SnpSift annotate)"
 input = [
-    "results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf",
-    "results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf.csi",
+    "results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf",
+    "results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf.csi",
     "resources/variation.vcf.gz",
     "resources/variation.vcf.gz.tbi",
 ]
-output = ["results/calls/db_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
+output = ["results/calls/db_annotated/{config.group_name}/{config.group_name}.variants.0.bcf"]
 shell = """(set -euo pipefail
 bcftools view --threads 4 {input[0]} \
  | SnpSift annotate -name 'known_' resources/variation.vcf.gz /dev/stdin \
  | bcftools view --threads 4 -Ob > {output}
 test -s {output}) 2> {log}"""
 
-log = "logs/annotate-vcfs/SRR702070_group/SRR702070_group.variants.0.log"
+log = "logs/annotate-vcfs/{config.group_name}/{config.group_name}.variants.0.log"
 
 [rules.resources]
 threads = 4
@@ -103,10 +103,10 @@ conda = "envs/snpsift.yaml"
 [[rules]]
 name = "bcf_index_vep_annotated"
 description = "Index the VEP-annotated calls (bcftools index v2.6.0 wrapper)"
-input = ["results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
-output = ["results/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.bcf.csi"]
+input = ["results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf"]
+output = ["results/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.bcf.csi"]
 shell = "bcftools index -f {input} 2> {log}"
-log = "logs/bcf-index/calls/vep_annotated/SRR702070_group/SRR702070_group.variants.0.log"
+log = "logs/bcf-index/calls/vep_annotated/{config.group_name}/{config.group_name}.variants.0.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -124,10 +124,10 @@ conda = "envs/bcftools.yaml"
 name = "bcf_index_db_annotated"
 description = "Index the selected annotated callset (bcftools index; fallback for the population/burden-gated population::annotated_index)"
 when = "!(config.population_db_activate || config.mutational_burden_activate)"
-input = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf"]
-output = ["results/calls/{config.annotation_selection}/SRR702070_group/SRR702070_group.variants.0.bcf.csi"]
+input = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf"]
+output = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf.csi"]
 shell = "bcftools index -f {input} 2> {log}"
-log = "logs/bcf-index/db_annotated/SRR702070_group/SRR702070_group.variants.0.log"
+log = "logs/bcf-index/db_annotated/{config.group_name}/{config.group_name}.variants.0.log"
 
 [rules.environment]
 conda = "envs/bcftools.yaml"
@@ -140,13 +140,13 @@ conda = "envs/bcftools.yaml"
 name = "annotate_dgidb"
 description = "Annotate calls with Drug-Gene Interaction Database entries (rbt vcf-annotate-dgidb)"
 when = "config.dgidb_activate"
-input = ["results/calls/db_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
-output = ["results/calls/dgidb_annotated/SRR702070_group/SRR702070_group.variants.0.bcf"]
+input = ["results/calls/db_annotated/{config.group_name}/{config.group_name}.variants.0.bcf"]
+output = ["results/calls/dgidb_annotated/{config.group_name}/{config.group_name}.variants.0.bcf"]
 shell = """(set -euo pipefail
 rbt vcf-annotate-dgidb {input[0]} -s DrugBank > {output}
 test -s {output}) 2> {log}"""
 
-log = "logs/annotate-dgidb/SRR702070_group/SRR702070_group.variants.log"
+log = "logs/annotate-dgidb/{config.group_name}/{config.group_name}.variants.log"
 
 [rules.environment]
 conda = "envs/rbt.yaml"

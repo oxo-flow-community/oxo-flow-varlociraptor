@@ -1,7 +1,7 @@
 # vg — pinned to the upstream envs/vg.yaml, plus samtools (deviation):
 # the map_reads_vg rule pipes "vg giraffe | samtools view" under this env;
 # upstream assumes a host samtools, the port carries its own so the rule is
-# self-contained on hosts without it (live: exit 127 on bioinfo-wsx).
+# self-contained on hosts that do not provide samtools on PATH.
 name: vg
 channels:
   - conda-forge

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Executed regression tests for the G4 audit fixes (deterministic fixtures).
+"""Executed regression tests for the port fixes (deterministic fixtures).
 
 Runs offline with the standard library; pandas is used only for the optional
 ordering check when available.  Shell-behavior tests extract the actual rule
@@ -39,6 +39,29 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
 
 def shell_of(rule):
     return CHECK.shell_of(RULES[rule][1])
+
+
+CONFIG_DEFAULTS = {
+    "sample_id": "SRR702070",
+    "group_name": "SRR702070_group",
+    "sample_alias": "tumor",
+    "sample_platform": "ILLUMINA",
+    "sample_purity": "1.0",
+    "umi_read": "",
+    "datatype": "dna",
+    "calling": "variants",
+    "scenario_file": "",
+    "delly_excluded_regions": "",
+}
+
+
+def render_config(shell, **overrides):
+    """Substitute the workflow config placeholders a render test cares about."""
+    values = dict(CONFIG_DEFAULTS)
+    values.update(overrides)
+    for key, value in values.items():
+        shell = shell.replace("{config." + key + "}", str(value))
+    return shell
 
 
 def toml_shell(module, rule):
@@ -354,7 +377,10 @@ if [ -n "$out" ]; then printf 'bamdata' > "$out"; else printf 'bamdata'; fi
         ]
         for module, rule, sample, input_names, output_rel in cases:
             with self.subTest(rule=rule), tempfile.TemporaryDirectory() as tmp_name:
-                shell = toml_shell(module, rule)
+                shell = render_config(
+                    toml_shell(module, rule),
+                    sample_id=sample,
+                )
                 self.assertNotIn("\t", shell, f"{rule}: TOML-rendered shell has a literal TAB")
                 self.assertIn(f"@RG\\tID:{sample}", shell)
                 tmp = pathlib.Path(tmp_name)
@@ -430,7 +456,8 @@ if [ -n "$out" ]; then printf 'bamdata' > "$out"; else printf 'bamdata'; fi
                 arriba.chmod(0o755)
                 log = tmp / "arriba.log"
                 cp = tmp / "conda"
-                rendered = shell.replace("{log}", str(tmp / "arriba_rule.log"))
+                rendered = render_config(shell)
+                rendered = rendered.replace("{log}", str(tmp / "arriba_rule.log"))
                 rendered = rendered.replace("{output[0]}", str(tmp / "results" / "arriba" / "SRR702070.fusions.tsv"))
                 rendered = rendered.replace("{output[1]}", str(tmp / "results" / "arriba" / "SRR702070.fusions.discarded.tsv"))
                 env = dict(
@@ -566,6 +593,16 @@ if [ -n "$out" ]; then printf 'bamdata' > "$out"; else printf 'bamdata'; fi
 
     def test_delly_download_rule_fails_closed_and_copies_local(self):
         shell = shell_of("download_delly_excluded_regions")
+        self.assertEqual(
+            shell.count("download_retry "),
+            1,
+            "delly download must make exactly one pinned-URL attempt (no fallback)",
+        )
+        self.assertIn(
+            "raw.githubusercontent.com/dellytools/delly/c985b9fc51de8dcd058cc053c564b5de9fe912a6/"
+            "excludeTemplates/human.hg38.excl.tsv",
+            shell,
+        )
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             bin_dir = tmp / "bin"
@@ -573,16 +610,17 @@ if [ -n "$out" ]; then printf 'bamdata' > "$out"; else printf 'bamdata'; fi
             self.make_tool(bin_dir, "curl", "exit 22\n")
             self.make_tool(bin_dir, "sleep", "exit 0\n")
             out, log = tmp / "delly.bed", tmp / "delly.log"
-            rendered = shell.replace("{config.delly_excluded_regions}", "")
+            rendered = render_config(shell)
             rendered = rendered.replace("{output}", str(out)).replace("{log}", str(log))
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
             proc = subprocess.run(["bash", "-c", rendered], cwd=str(ROOT), capture_output=True, text=True, env=env)
             self.assertNotEqual(proc.returncode, 0)
             self.assertFalse(out.exists())
+            self.assertIn("delly_excluded_regions", log.read_text())
 
             local = tmp / "local.tsv"
             local.write_text("chr1\t0\t10\n")
-            rendered = shell.replace("{config.delly_excluded_regions}", str(local))
+            rendered = render_config(shell, delly_excluded_regions=str(local))
             rendered = rendered.replace("{output}", str(out)).replace("{log}", str(log))
             proc = subprocess.run(["bash", "-c", rendered], cwd=str(ROOT), capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

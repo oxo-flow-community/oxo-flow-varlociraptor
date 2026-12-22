@@ -1,14 +1,14 @@
 {
   "params": {
-    "groups": ["SRR702070_group"],
+    "groups": ["__GROUP_NAME__"],
     "species": "homo_sapiens",
     "samples": {
       "columns": ["sample_name", "alias", "group", "platform", "purity", "panel", "umi_read", "umi_len", "datatype", "calling"],
-      "data": [["SRR702070", "tumor", "SRR702070_group", "ILLUMINA", 1.0, "", "", "", "dna", "fusions"]]
+      "data": [["__SAMPLE_ID__", "__SAMPLE_ALIAS__", "__GROUP_NAME__", "__SAMPLE_PLATFORM__", "__SAMPLE_PURITY__", "", "__UMI_READ__", "", "__DATATYPE__", "__CALLING__"]]
     },
     "group_annotations": {
       "columns": ["group"],
-      "data": [["SRR702070_group"]],
+      "data": [["__GROUP_NAME__"]],
       "index": ["group"]
     },
     "labels": {"columns": [], "data": []}
@@ -18,6 +18,6 @@
     "batch": "all"
   },
   "input": {
-    "fusion_calls": ["results/tables/SRR702070_group/SRR702070_group.some_id.fusions.joined.fdr-controlled.parquet"]
+    "fusion_calls": ["results/tables/__GROUP_NAME__/__GROUP_NAME__.some_id.fusions.joined.fdr-controlled.parquet"]
   }
 }

@@ -29,7 +29,7 @@
 #   * Environment: map_primers has no upstream conda directive (bwa mem
 #     wrapper env = bwa 0.7.17 + samtools); the port pins that wrapper
 #     environment explicitly as envs/bwa.yaml.
-#   * The primer-trimmed BAM (results/trimmed/SRR702070.trimmed.bam) feeds the
+#   * The primer-trimmed BAM (results/trimmed/{config.sample_id}.trimmed.bam) feeds the
 #     primer-aware BQSR twins in mapping.oxoflow (upstream
 #     get_consensus_input chooses the trimmed BAM when primers are active and
 #     consensus/RNA branches are off).
@@ -43,15 +43,15 @@ name = "assign_primers"
 description = "Assign reads to primer pairs (fgbio AssignPrimers)"
 when = "config.primers_activate"
 input = [
-    "results/dedup/SRR702070.bam",
+    "results/dedup/{config.sample_id}.bam",
     "results/primers/uniform_primer_regions.tsv",
 ]
 output = [
-    "results/primers/SRR702070.assigned.bam",
-    "results/primers/SRR702070.metric.bam",
+    "results/primers/{config.sample_id}.assigned.bam",
+    "results/primers/{config.sample_id}.metric.bam",
 ]
 shell = "fgbio AssignPrimers -i {input[0]} -p {input[1]} -m {output[1]} -o {output[0]} &> {log}"
-log = "logs/primers/assignment/SRR702070.log"
+log = "logs/primers/assignment/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/fgbio.yaml"
@@ -64,13 +64,13 @@ conda = "envs/fgbio.yaml"
 name = "filter_primerless_reads"
 description = "Split assigned from primerless reads (scripts/filter_primers.rs)"
 when = "config.primers_activate"
-input = ["results/primers/SRR702070.assigned.bam"]
+input = ["results/primers/{config.sample_id}.assigned.bam"]
 output = [
-    "results/primers/SRR702070.primers.bam",
-    "results/primers/SRR702070.primerless.bam",
+    "results/primers/{config.sample_id}.primers.bam",
+    "results/primers/{config.sample_id}.primerless.bam",
 ]
 shell = "rust-script scripts/filter_primers.rs {input} --primers {output[0]} --primerless {output[1]} 2> {log}"
-log = "logs/primers/filter/SRR702070.log"
+log = "logs/primers/filter/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/filter_reads.yaml"
@@ -84,10 +84,10 @@ description = "Hard-clip primer sequences (fgbio TrimPrimers -H)"
 when = "config.primers_activate"
 target = true
 input = [
-    "results/primers/SRR702070.primers.bam",
+    "results/primers/{config.sample_id}.primers.bam",
     "results/primers/uniform_primer_regions.tsv",
 ]
-output = ["results/trimmed/SRR702070.trimmed.bam"]
+output = ["results/trimmed/{config.sample_id}.trimmed.bam"]
 shell = """
 set -euo pipefail
 if [ -z "{config.primers_fa2}" ]; then
@@ -97,7 +97,7 @@ else
 fi
 test -s {output}
 """
-log = "logs/trimming/SRR702070.log"
+log = "logs/trimming/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/fgbio.yaml"
@@ -267,10 +267,10 @@ conda = "envs/pystats.yaml"
 name = "bam_index_trimmed"
 description = "Index the primer-trimmed BAM (samtools index v9.15.0 wrapper)"
 when = "config.primers_activate"
-input = ["results/trimmed/SRR702070.trimmed.bam"]
-output = ["results/trimmed/SRR702070.trimmed.bai"]
+input = ["results/trimmed/{config.sample_id}.trimmed.bam"]
+output = ["results/trimmed/{config.sample_id}.trimmed.bai"]
 shell = "samtools index {input} {output} 2> {log}"
-log = "logs/bam-index/trimmed/SRR702070.log"
+log = "logs/bam-index/trimmed/{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/samtools.yaml"

@@ -34,9 +34,13 @@ echo "==> default filter/FDR config (upstream v6.13.0)"
 [ "$(grep -cF "vembrane filter \"ANN['IMPACT'] in ['MODERATE', 'HIGH']\"" /tmp/oxo-debug-$$.txt)" -eq 2 ] \
     || { echo "default candidate filter does not keep HIGH impact variants"; exit 1; }
 # Upstream v6.13.0 dropped `present` from the default FDR events and added the
-# optional --as-artifact switch; the default plan must carry neither.
-[ "$(grep -cF -- "--events somatic_tumor_high somatic_tumor_medium --fdr 0.05" /tmp/oxo-debug-$$.txt)" -eq 8 ] \
+# optional --as-artifact switch; neither appears in the default commands.
+# Debug renders all 9 control_fdr templates (8 default-path types plus the
+# gated fusions BND rule); the default plan schedules exactly the 8.
+[ "$(grep -cF -- "--events somatic_tumor_high somatic_tumor_medium --fdr 0.05" /tmp/oxo-debug-$$.txt)" -eq 9 ] \
     || { echo "default FDR events are not somatic_tumor_high somatic_tumor_medium"; exit 1; }
+[ "$(grep -cE '^  [0-9]+\. filtering::control_fdr_[A-Z]+  \[run' /tmp/oxo-dryrun-$$.txt)" -eq 8 ] \
+    || { echo "default plan does not schedule 8 FDR control rules"; exit 1; }
 if grep -qE -- "--events [^ ]*present" /tmp/oxo-debug-$$.txt; then
     echo "default FDR events still include present"; exit 1
 fi
@@ -45,14 +49,18 @@ if grep -qE 'as_artifact="--as-artifact [^" ]+' /tmp/oxo-debug-$$.txt; then
 fi
 echo "  candidate filter keeps MODERATE+HIGH; FDR events high+medium, no present"
 
-echo "==> delly excluded-regions override: empty keeps curl, local path copies"
-# Default: the resumable fail-closed helper fetches the upstream URL (curl
-# --fail inside download_retry) and falls back to the ghfast mirror only if
-# the primary source exhausts its attempts.
+echo "==> delly excluded-regions override: empty keeps pinned download, local path copies"
+# Default: the resumable fail-closed helper fetches the file from the pinned
+# delly commit (curl --fail inside download_retry), with no proxy fallback.
 grep -qF 'source scripts/download_helpers.sh' /tmp/oxo-debug-$$.txt \
     || { echo "default delly rule: download helper not sourced"; exit 1; }
-grep -qF 'download_retry results/regions/human.hg38.delly_excluded.bed https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv' /tmp/oxo-debug-$$.txt \
-    || { echo "default delly rule: upstream download_retry command missing"; exit 1; }
+grep -qF 'download_retry results/regions/human.hg38.delly_excluded.bed https://raw.githubusercontent.com/dellytools/delly/c985b9fc51de8dcd058cc053c564b5de9fe912a6/excludeTemplates/human.hg38.excl.tsv' /tmp/oxo-debug-$$.txt \
+    || { echo "default delly rule: pinned download_retry command missing"; exit 1; }
+[ "$(grep -cF 'download_retry results/regions/human.hg38.delly_excluded.bed https://' /tmp/oxo-debug-$$.txt)" -eq 1 ] \
+    || { echo "default delly rule: unexpected fallback download command present"; exit 1; }
+if grep -qF '{config.sample_id}' /tmp/oxo-debug-$$.txt; then
+    echo "debug output: unexpanded sample placeholder"; exit 1
+fi
 # Override: a local path copies to the same declared output (no network).
 sed -e 's|^delly_excluded_regions = ""$|delly_excluded_regions = "/staged/human.hg38.excl.tsv"|' \
     main.oxoflow > .delly-test-tmp.oxoflow
@@ -98,9 +106,10 @@ grep -qF 'datavzrd_spells_dir = ""' main.oxoflow \
 # fusions rule) pass the configured spells dir.
 [ "$(grep -cF -- '--spells-dir "{config.datavzrd_spells_dir}"' modules/report.oxoflow)" -eq 3 ] \
     || { echo "datavzrd rules: --spells-dir missing from a report rule"; exit 1; }
-# Default: the active report rules receive the empty value, so
+# Debug renders all 3 report rules (the gated fusions rule is when-skipped in
+# the default plan); each receives the empty default value, so
 # scripts/datavzrd.py leaves the rendered YAML untouched (online spells).
-[ "$(grep -cF -- '--spells-dir ""' /tmp/oxo-debug-$$.txt)" -eq 2 ] \
+[ "$(grep -cF -- '--spells-dir ""' /tmp/oxo-debug-$$.txt)" -eq 3 ] \
     || { echo "default datavzrd rules: --spells-dir empty not passed"; exit 1; }
 # Override: a staged spells directory is threaded into the datavzrd rules.
 sed -e 's|^datavzrd_spells_dir = ""$|datavzrd_spells_dir = "/staged/datavzrd_spells"|' \
@@ -108,8 +117,8 @@ sed -e 's|^datavzrd_spells_dir = ""$|datavzrd_spells_dir = "/staged/datavzrd_spe
 grep -q '^datavzrd_spells_dir = "/staged/datavzrd_spells"$' .spells-test-tmp.oxoflow
 trap 'rm -f .spells-test-tmp.oxoflow' EXIT
 "$OXO" debug .spells-test-tmp.oxoflow > /tmp/oxo-debug-spells-$$.txt 2>&1
-[ "$(grep -cF -- '--spells-dir "/staged/datavzrd_spells"' /tmp/oxo-debug-spells-$$.txt)" -eq 2 ] \
-    || { echo "datavzrd spells dir override: --spells-dir not expanded in active report rules"; exit 1; }
+[ "$(grep -cF -- '--spells-dir "/staged/datavzrd_spells"' /tmp/oxo-debug-spells-$$.txt)" -eq 3 ] \
+    || { echo "datavzrd spells dir override: --spells-dir not expanded in report rules"; exit 1; }
 rm -f .spells-test-tmp.oxoflow
 trap - EXIT
 echo "  default passes empty; /staged/datavzrd_spells expands in datavzrd report rules"
@@ -197,11 +206,11 @@ sed -e 's/^fdr_as_artifact = ""$/fdr_as_artifact = "present"/' \
 grep -q '^fdr_as_artifact = "present"$' .as-artifact-test-tmp.oxoflow
 trap 'rm -f .as-artifact-test-tmp.oxoflow' EXIT
 "$OXO" debug .as-artifact-test-tmp.oxoflow > /tmp/oxo-debug-as-artifact-$$.txt 2>&1
-[ "$(grep -cF 'as_artifact="--as-artifact present"' /tmp/oxo-debug-as-artifact-$$.txt)" -eq 8 ] \
+[ "$(grep -cF 'as_artifact="--as-artifact present"' /tmp/oxo-debug-as-artifact-$$.txt)" -eq 9 ] \
     || { echo "as_artifact branch: --as-artifact present not spliced into the FDR rules"; exit 1; }
 rm -f .as-artifact-test-tmp.oxoflow
 trap - EXIT
-echo "  8 control-fdr rules pass --as-artifact present"
+echo "  all 9 control-fdr templates (8 default-path + gated fusions) pass --as-artifact present"
 
 echo "==> UMI branch: dry-run with umi_read set"
 # Exclusive-gate sanity: setting umi_read must activate the annotate_umis flow
@@ -642,22 +651,33 @@ if len(plan["plan"]) != 88:
 PY
 echo "  clean-tree plan: 88/88 run, no optional/missing skips, runnable"
 
-echo "==> audit contracts and executed tests"
+echo "==> static contracts and executed tests"
 python3 -I test/check_audit_contracts.py
 python3 -I test/test_audit_contracts.py
 python3 -I test/test_audit_fixes.py
 python3 -I test/test_population_annotation.py
 
+echo "==> sample/group parameterization"
+OXO="$OXO" python3 -I test/test_sample_parameterization.py
+
 echo "==> docs/config drift guards"
-# Frozen single-sample contract: README must state the supported sample id and
-# group and the rename sweep (arbitrary [[sample_groups]] ids do not work).
-grep -qF 'The current port freezes the sample id `SRR702070` and' README.md \
-    || { echo "README: frozen single-sample contract missing"; exit 1; }
-grep -qF 'group name `SRR702070_group`' README.md \
-    || { echo "README: frozen sample group missing"; exit 1; }
-grep -qF 'An arbitrary' README.md \
-    || { echo "README: rename-sweep warning missing"; exit 1; }
-# Offline bench profile keys and arguments documented in README/config.
+# Sample metadata keys drive every path: documented in README/config, with a
+# copy-paste "Run on your own data" example.
+for key in reads_dir sample_id group_name sample_alias sample_platform \
+           sample_purity scenario_file calling datatype umi_read; do
+    grep -qE "^${key} = " main.oxoflow \
+        || { echo "config key ${key} missing from main.oxoflow"; exit 1; }
+    grep -qF "\`${key}\`" README.md \
+        || { echo "README does not document ${key}"; exit 1; }
+done
+for arg in '--arg sample_id=' '--arg group_name=' '--arg reads_dir=' \
+           '--arg sample_alias=' '--arg sample_purity='; do
+    grep -qF -- "$arg" README.md \
+        || { echo "README does not document sample arg ${arg}"; exit 1; }
+done
+grep -qF '### Run on your own data' README.md \
+    || { echo "README: run-on-your-own-data section missing"; exit 1; }
+# Offline/pre-staged keys and arguments documented in README/config.
 for key in skip_ref_downloads skip_pangenome_autoindex delly_excluded_regions datavzrd_spells_dir; do
     grep -qE "^${key} = " main.oxoflow \
         || { echo "config key ${key} missing from main.oxoflow"; exit 1; }
@@ -667,21 +687,17 @@ done
 for arg in '--arg skip_ref_downloads=true' '--arg delly_excluded_regions=' \
            '--arg skip_pangenome_autoindex=true' '--arg datavzrd_spells_dir='; do
     grep -qF -- "$arg" README.md \
-        || { echo "README does not document profile arg ${arg}"; exit 1; }
+        || { echo "README does not document offline arg ${arg}"; exit 1; }
 done
-grep -qF '32-thread / 300 GB' README.md \
-    || { echo "README: pre-built pangenome index job boundary missing"; exit 1; }
-# Metadata rating must not contradict the README live claim.
+grep -qF 'same tool versions and equivalent analysis steps, invoked through oxo-flow' README.md \
+    || { echo "README: accurate oxo-flow wording missing"; exit 1; }
+# Metadata rating must not contradict the README verification claim.
 rating=$(sed -n 's/^  "rating": "\([^"]*\)".*/\1/p' metadata.json)
 [ -n "$rating" ] || { echo "metadata.json: rating field missing"; exit 1; }
-if grep -qF 'The last live bench run predates this refresh' README.md; then
-    echo "README live claim contradicts metadata rating ${rating}"; exit 1
-fi
-if [ "$rating" = "live-verified" ]; then
-    grep -qF '942a6dcdc01344dab45da1543a61bdc9612b5980' README.md \
-        || { echo "README live claim: verified commit missing"; exit 1; }
-    grep -qF 'oxo-flow 0.35.1' README.md \
-        || { echo "README live claim: live engine 0.35.1 missing"; exit 1; }
+grep -qF 'Verification scope' README.md \
+    || { echo "README: verification scope statement missing"; exit 1; }
+if [ "$rating" = "live-verified" ] && ! grep -qF 'live-tested' README.md; then
+    echo "metadata.json rating ${rating} contradicts README (no live-tested claim)"; exit 1
 fi
 # VEP binary/cache pairing and the metadata compute cap stay aligned.
 grep -qF 'ensembl-vep=115.2' README.md \
@@ -695,7 +711,7 @@ grep -qF 'up to 24 threads / 32 GB per rule' metadata.json \
 if grep -qF '64 CPUs' metadata.json; then
     echo "metadata.json: stale 64-CPU compute requirement"; exit 1
 fi
-echo "  README/metadata agree: frozen sample id, offline profile keys, live claim, VEP pairing, 24-thread cap"
+echo "  README/metadata agree: sample metadata + own-data recipe, offline keys, public-doc sanitization, verification scope, VEP pairing, 24-thread cap"
 
 echo "==> rerun-idempotency guards"
 python3 -I test/check_rerun_guards.py

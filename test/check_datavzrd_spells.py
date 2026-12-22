@@ -137,9 +137,20 @@ def check_custom_path(dv):
 def check_real_template(dv):
     with tempfile.TemporaryDirectory() as tmp:
         spells = make_spell_tree(Path(tmp) / "spells")
-        variables = dv.rebuild_variables(
-            json.loads(VARIABLES.read_text(encoding="utf-8"))
+        metadata = {
+            "sample_id": "SRR702070",
+            "group_name": "SRR702070_group",
+            "sample_alias": "tumor",
+            "sample_platform": "ILLUMINA",
+            "sample_purity": 1.0,
+            "umi_read": "",
+            "datatype": "dna",
+            "calling": "variants",
+        }
+        rendered_vars = dv.render_variables_document(
+            json.loads(VARIABLES.read_text(encoding="utf-8")), metadata
         )
+        variables = dv.rebuild_variables(rendered_vars)
         # Satisfy the gene-oncoprint branch so all 7 spell blocks (including
         # the two v1.6.0/stats/p-value p-value dependency columns) render.
         color_domains = Path(tmp) / "color-domains.json"

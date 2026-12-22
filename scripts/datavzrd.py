@@ -37,6 +37,11 @@ import pandas as pd
 import yaml
 from yte import process_yaml
 
+try:
+    from report_variables import render_variables_document
+except ImportError:  # pragma: no cover - imported as scripts.datavzrd
+    from scripts.report_variables import render_variables_document
+
 DATA_FRAME_KEYS = {"samples", "group_annotations", "labels"}
 
 # datavzrd src/spells.rs SPELL_RE (version-pattern spell urls) and the raw
@@ -238,10 +243,35 @@ def main():
         default="",
         help="Local datavzrd spells directory (empty = keep online resolution)",
     )
+    parser.add_argument("--sample-id", default=None, help="Sample identifier")
+    parser.add_argument("--group-name", default=None, help="Sample group name")
+    parser.add_argument("--sample-alias", default=None, help="Sample alias")
+    parser.add_argument("--sample-platform", default=None, help="Sequencing platform")
+    parser.add_argument("--sample-purity", default=None, help="Tumor purity (0.0-1.0)")
+    parser.add_argument("--umi-read", default=None, help="UMI read column value")
+    parser.add_argument("--datatype", default=None, help="Sample datatype (dna/rna)")
+    parser.add_argument("--calling", default=None, help="Calling mode metadata")
     args = parser.parse_args()
 
+    metadata = {}
+    for key, value in (
+        ("sample_id", args.sample_id),
+        ("group_name", args.group_name),
+        ("sample_alias", args.sample_alias),
+        ("sample_platform", args.sample_platform),
+        ("sample_purity", args.sample_purity),
+        ("umi_read", args.umi_read),
+        ("datatype", args.datatype),
+        ("calling", args.calling),
+    ):
+        if value is not None:
+            metadata[key] = value
+
     with open(args.variables) as f:
-        variables = rebuild_variables(json.load(f))
+        raw_variables = json.load(f)
+    if metadata:
+        raw_variables = render_variables_document(raw_variables, metadata)
+    variables = rebuild_variables(raw_variables)
 
     with tempfile.TemporaryDirectory(prefix="datavzrd-") as tmp_dir:
         with tempfile.NamedTemporaryFile(

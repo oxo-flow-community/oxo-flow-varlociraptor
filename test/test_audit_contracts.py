@@ -2,7 +2,7 @@
 """Mutation self-checks for test/check_audit_contracts.py.
 
 Copies the contract-relevant files into a temporary root, confirms the
-unmutated tree passes, then reverts each G4 audit fix one at a time and
+unmutated tree passes, then reverts each contract fix one at a time and
 requires the checker to fail with a relevant diagnostic.
 """
 
@@ -119,16 +119,16 @@ def main():
              'when = "config.consensus_activate"',
              "calc_consensus_reads_primers", "calc_consensus_reads_primers"),
             # TOML-rendered read-group TAB regressions for all five bwa rules
-            ("modules/mapping_bwa.oxoflow", "RG=ID:SRR702070", "RG=ID:SRR702070", "PLACEHOLDER", "placeholder"),
+            ("modules/mapping_bwa.oxoflow", "RG=ID:{config.sample_id}", "RG=ID:{config.sample_id}", "PLACEHOLDER", "placeholder"),
         ]
         # The five bwa rules each need their own occurrence-level mutation.
         bs = "\\"
         rg_cases = [
-            ("modules/mapping_bwa.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:SRR702070", f"bwa mem -t 8 -R '@RG{bs}tID:SRR702070", "map_reads_bwa", 1),
+            ("modules/mapping_bwa.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:{{config.sample_id}}", f"bwa mem -t 8 -R '@RG{bs}tID:{{config.sample_id}}", "map_reads_bwa", 1),
             ("modules/primers.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:uniform", f"bwa mem -t 8 -R '@RG{bs}tID:uniform", "map_primers", 1),
             ("modules/primers.oxoflow", f"bwa mem -t 8 -R '@RG{bs}{bs}tID:uniform", f"bwa mem -t 8 -R '@RG{bs}tID:uniform", "map_primers_paired", 2),
-            ("modules/consensus.oxoflow", f"bwa mem -t 8 -C -R '@RG{bs}{bs}tID:SRR702070", f"bwa mem -t 8 -C -R '@RG{bs}tID:SRR702070", "map_consensus_reads_pe", 1),
-            ("modules/consensus.oxoflow", f"bwa mem -t 8 -C -R '@RG{bs}{bs}tID:SRR702070", f"bwa mem -t 8 -C -R '@RG{bs}tID:SRR702070", "map_consensus_reads_se", 2),
+            ("modules/consensus.oxoflow", f"bwa mem -t 8 -C -R '@RG{bs}{bs}tID:{{config.sample_id}}", f"bwa mem -t 8 -C -R '@RG{bs}tID:{{config.sample_id}}", "map_consensus_reads_pe", 1),
+            ("modules/consensus.oxoflow", f"bwa mem -t 8 -C -R '@RG{bs}{bs}tID:{{config.sample_id}}", f"bwa mem -t 8 -C -R '@RG{bs}tID:{{config.sample_id}}", "map_consensus_reads_se", 2),
             ("modules/fusion.oxoflow", "awk '/^Version: / { print $2; exit }'", "awk '/Arriba |^Version: / { print $NF; exit }'", "arriba", 1),
         ]
         # drop the placeholder marker case
@@ -166,7 +166,7 @@ def main():
             print(caught.stdout)
             return 1
 
-    print(f"  mutation self-checks caught all {len(cases) + len(rg_cases) + 2} reverted audit fixes")
+    print(f"  mutation self-checks caught all {len(cases) + len(rg_cases) + 2} reverted contract fixes")
     return 0
 
 

@@ -227,10 +227,9 @@ for f in {output[0]} {output[1]} {output[2]} {output[3]} {output[4]}; do test -s
 log = "logs/vg_autoindex.log"
 
 [rules.resources]
-# Scaled to the bench budget (fleet launch cap --max-threads 24, 8-CPU
-# compute node); the shell also passes --threads 24 so the tool stays
-# inside its declared allocation instead of oversubscribing with upstream's
-# 64.
+# The shell passes --threads 24 so vg stays inside its declared allocation
+# instead of oversubscribing with upstream's 64; run with --max-threads 24
+# (or lower) and adjust threads for a different host.
 threads = 24
 
 [rules.environment]

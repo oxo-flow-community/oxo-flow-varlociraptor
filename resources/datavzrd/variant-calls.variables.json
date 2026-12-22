@@ -1,16 +1,16 @@
 {
   "params": {
-    "groups": ["SRR702070_group"],
+    "groups": ["__GROUP_NAME__"],
     "build": "GRCh38",
     "genebe_genome_build": "hg38",
     "event_desc": "Some description.",
     "samples": {
       "columns": ["sample_name", "alias", "group", "platform", "purity", "panel", "umi_read", "umi_len", "datatype", "calling"],
-      "data": [["SRR702070", "tumor", "SRR702070_group", "ILLUMINA", 1.0, "", "", "", "dna", "variants"]]
+      "data": [["__SAMPLE_ID__", "__SAMPLE_ALIAS__", "__GROUP_NAME__", "__SAMPLE_PLATFORM__", "__SAMPLE_PURITY__", "", "__UMI_READ__", "", "__DATATYPE__", "__CALLING__"]]
     },
     "group_annotations": {
       "columns": ["group"],
-      "data": [["SRR702070_group"]],
+      "data": [["__GROUP_NAME__"]],
       "index": ["group"]
     },
     "labels": {"columns": [], "data": []},
@@ -21,7 +21,7 @@
     "batch": "all"
   },
   "input": {
-    "calls": ["results/tables/SRR702070_group/SRR702070_group.some_id.variants.postprocessed.fdr-controlled.parquet"],
+    "calls": ["results/tables/__GROUP_NAME__/__GROUP_NAME__.some_id.variants.postprocessed.fdr-controlled.parquet"],
     "linkouts": "resources/datavzrd/linkouts.js",
     "gene_oncoprint": [],
     "variant_oncoprints": [],

@@ -20,27 +20,27 @@
 name = "regions"
 
 # ---- upstream rule: build_sample_regions -----------------------------------
-# mosdepth v2.3.2 wrapper; prefix results/regions/{group}/{sample}.mosdepth.
+# mosdepth v2.3.2 wrapper; prefix results/regions/{config.group_name}/{config.sample_id}.mosdepth.
 [[rules]]
 name = "build_sample_regions"
 description = "Compute per-base and per-gene coverage with mosdepth (mosdepth v2.3.2 wrapper)"
 input = [
-    "results/recal/SRR702070.bam",
-    "results/recal/SRR702070.bai",
+    "results/recal/{config.sample_id}.bam",
+    "results/recal/{config.sample_id}.bai",
     "resources/gene_annotation.bed",
 ]
 output = [
-    "results/regions/SRR702070_group/SRR702070.mosdepth.global.dist.txt",
-    "results/regions/SRR702070_group/SRR702070.quantized.bed.gz",
-    "results/regions/SRR702070_group/SRR702070.regions.bed.gz",
-    "results/regions/SRR702070_group/SRR702070.mosdepth.region.dist.txt",
-    "results/regions/SRR702070_group/SRR702070.mosdepth.summary.txt",
+    "results/regions/{config.group_name}/{config.sample_id}.mosdepth.global.dist.txt",
+    "results/regions/{config.group_name}/{config.sample_id}.quantized.bed.gz",
+    "results/regions/{config.group_name}/{config.sample_id}.regions.bed.gz",
+    "results/regions/{config.group_name}/{config.sample_id}.mosdepth.region.dist.txt",
+    "results/regions/{config.group_name}/{config.sample_id}.mosdepth.summary.txt",
 ]
 shell = """(set -euo pipefail
-mosdepth --by {input[2]} --quantize 1: --no-per-base results/regions/SRR702070_group/SRR702070 {input[0]}
+mosdepth --by {input[2]} --quantize 1: --no-per-base results/regions/{config.group_name}/{config.sample_id} {input[0]}
 for f in {output[0]} {output[1]} {output[2]} {output[3]} {output[4]}; do test -s "$f"; done) 2> {log}"""
 
-log = "logs/mosdepth/regions/SRR702070_group_SRR702070.log"
+log = "logs/mosdepth/regions/{config.group_name}_{config.sample_id}.log"
 
 [rules.environment]
 conda = "envs/mosdepth.yaml"
@@ -49,12 +49,12 @@ conda = "envs/mosdepth.yaml"
 [[rules]]
 name = "merge_expanded_group_regions"
 description = "Merge per-sample regions with 15 kb slack (mergeBed -d 15000)"
-input = ["results/regions/SRR702070_group/SRR702070.quantized.bed.gz"]
-output = ["results/regions/SRR702070_group.expanded_regions.bed"]
+input = ["results/regions/{config.group_name}/{config.sample_id}.quantized.bed.gz"]
+output = ["results/regions/{config.group_name}.expanded_regions.bed"]
 shell = """(set -euo pipefail
 zcat {input} | sort -k1,1 -k2,2n - | mergeBed -i - -d 15000 > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group_expanded_regions.log"
+log = "logs/regions/{config.group_name}_expanded_regions.log"
 
 [rules.environment]
 conda = "envs/bedtools.yaml"
@@ -63,12 +63,12 @@ conda = "envs/bedtools.yaml"
 [[rules]]
 name = "merge_covered_group_regions"
 description = "Merge per-sample covered regions (mergeBed)"
-input = ["results/regions/SRR702070_group/SRR702070.quantized.bed.gz"]
-output = ["results/regions/SRR702070_group.covered_regions.bed"]
+input = ["results/regions/{config.group_name}/{config.sample_id}.quantized.bed.gz"]
+output = ["results/regions/{config.group_name}.covered_regions.bed"]
 shell = """(set -euo pipefail
 zcat {input} | sort -k1,1 -k2,2n - | mergeBed -i - > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group_covered_regions.log"
+log = "logs/regions/{config.group_name}_covered_regions.log"
 
 [rules.environment]
 conda = "envs/bedtools.yaml"
@@ -110,14 +110,14 @@ name = "filter_group_regions_expanded"
 description = "Restrict expanded regions to the 25 reference chromosomes"
 when = "len(config.target_regions) == 0"
 input = [
-    "results/regions/SRR702070_group.expanded_regions.bed",
+    "results/regions/{config.group_name}.expanded_regions.bed",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
 ]
-output = ["results/regions/SRR702070_group.expanded_regions.filtered.bed"]
+output = ["results/regions/{config.group_name}.expanded_regions.filtered.bed"]
 shell = """(set -euo pipefail
 cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group.expanded_regions.filtered.log"
+log = "logs/regions/{config.group_name}.expanded_regions.filtered.log"
 
 [rules.environment]
 conda = "envs/awk_bedtools.yaml"
@@ -127,15 +127,15 @@ name = "filter_group_regions_expanded_targets"
 description = "Restrict expanded regions to the 25 reference chromosomes and intersect with configured target regions"
 when = "len(config.target_regions) > 0"
 input = [
-    "results/regions/SRR702070_group.expanded_regions.bed",
+    "results/regions/{config.group_name}.expanded_regions.bed",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
     "resources/target_regions/target_regions.bed",
 ]
-output = ["results/regions/SRR702070_group.expanded_regions.filtered.bed"]
+output = ["results/regions/{config.group_name}.expanded_regions.filtered.bed"]
 shell = """(set -euo pipefail
 cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b {input[2]} | sort -k1,1 -k2,2n > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group.expanded_regions.filtered.targets.log"
+log = "logs/regions/{config.group_name}.expanded_regions.filtered.targets.log"
 
 [rules.environment]
 conda = "envs/awk_bedtools.yaml"
@@ -146,14 +146,14 @@ name = "filter_group_regions_covered"
 description = "Restrict covered regions to the 25 reference chromosomes"
 when = "len(config.target_regions) == 0"
 input = [
-    "results/regions/SRR702070_group.covered_regions.bed",
+    "results/regions/{config.group_name}.covered_regions.bed",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
 ]
-output = ["results/regions/SRR702070_group.covered_regions.filtered.bed"]
+output = ["results/regions/{config.group_name}.covered_regions.filtered.bed"]
 shell = """(set -euo pipefail
 cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | sort -k1,1 -k2,2n > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group.covered_regions.filtered.log"
+log = "logs/regions/{config.group_name}.covered_regions.filtered.log"
 
 [rules.environment]
 conda = "envs/awk_bedtools.yaml"
@@ -163,29 +163,31 @@ name = "filter_group_regions_covered_targets"
 description = "Restrict covered regions to the 25 reference chromosomes and intersect with configured target regions"
 when = "len(config.target_regions) > 0"
 input = [
-    "results/regions/SRR702070_group.covered_regions.bed",
+    "results/regions/{config.group_name}.covered_regions.bed",
     "resources/genome.dna.homo_sapiens.GRCh38.111.fasta.fai",
     "resources/target_regions/target_regions.bed",
 ]
-output = ["results/regions/SRR702070_group.covered_regions.filtered.bed"]
+output = ["results/regions/{config.group_name}.covered_regions.filtered.bed"]
 shell = """(set -euo pipefail
 cat {input[0]} | grep -f <(head -n 25 {input[1]} | awk '{print "^"$1"\\t"}') | bedtools intersect -a /dev/stdin -b {input[2]} | sort -k1,1 -k2,2n > {output}) 2> {log}"""
 
-log = "logs/regions/SRR702070_group.covered_regions.filtered.targets.log"
+log = "logs/regions/{config.group_name}.covered_regions.filtered.targets.log"
 
 [rules.environment]
 conda = "envs/awk_bedtools.yaml"
 
 # ---- upstream rule: download_delly_excluded_regions ------------------------
 # Not gated by skip_ref_downloads upstream: this small BED is fetched at
-# runtime from delly's main branch (with a ghfast.top mirror fallback). On an
+# runtime from a pinned delly commit (c985b9fc51de8dcd058cc053c564b5de9fe912a6,
+# excludeTemplates/human.hg38.excl.tsv, 84394 bytes, sha256
+# caef8593f82f513694ae41b429680eab8abe39c057a119dae7760715aef006ee). On an
 # air-gapped host set config.delly_excluded_regions to a local path (staged
 # reference data); the rule then copies that file to the same declared output
-# with no network access. Empty (default) keeps the upstream download command
-# unchanged.
+# with no network access. Empty (default) downloads the pinned file and fails
+# with an actionable message when the download is unavailable.
 [[rules]]
 name = "download_delly_excluded_regions"
-description = "Fetch delly's excluded regions for hg38 (runtime download, or copy a configured local file)"
+description = "Fetch delly's excluded regions for hg38 from a pinned commit, or copy a configured local file"
 output = ["results/regions/human.hg38.delly_excluded.bed"]
 shell = """(set -euo pipefail
 if [ -n "{config.delly_excluded_regions}" ]; then
@@ -194,8 +196,9 @@ if [ -n "{config.delly_excluded_regions}" ]; then
   cp -f "{config.delly_excluded_regions}" {output}
 else
   source scripts/download_helpers.sh
-  if ! BENCH_DOWNLOAD_ATTEMPTS=5 BENCH_DOWNLOAD_RETRY_DELAY=2 download_retry {output} https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv; then
-    BENCH_DOWNLOAD_ATTEMPTS=5 BENCH_DOWNLOAD_RETRY_DELAY=2 download_retry {output} https://ghfast.top/https://raw.githubusercontent.com/dellytools/delly/main/excludeTemplates/human.hg38.excl.tsv
+  if ! BENCH_DOWNLOAD_ATTEMPTS=5 BENCH_DOWNLOAD_RETRY_DELAY=2 download_retry {output} https://raw.githubusercontent.com/dellytools/delly/c985b9fc51de8dcd058cc053c564b5de9fe912a6/excludeTemplates/human.hg38.excl.tsv; then
+    echo "ERROR: failed to download the pinned delly excluded-regions BED; for offline runs stage human.hg38.excl.tsv and pass --arg delly_excluded_regions=/path/to/human.hg38.excl.tsv" >&2
+    exit 1
   fi
 fi
 test -s {output}) 2> {log}"""
