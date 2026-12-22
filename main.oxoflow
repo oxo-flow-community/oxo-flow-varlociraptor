@@ -20,6 +20,7 @@
 [workflow]
 name = "oxo-flow-varlociraptor"
 description = "Small and structural variant calling with Varlociraptor (port of snakemake-workflows/dna-seq-varlociraptor v6.13.1)"
+min_version = "0.17.0"
 [config]
 # Path to the raw paired-end FASTQs of the single sample (upstream
 # config/units.tsv points at absolute /projects/... paths; the port reads

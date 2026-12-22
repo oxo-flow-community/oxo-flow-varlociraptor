@@ -122,14 +122,18 @@ def prepare_variables_document(document, metadata=None):
     """Prepare a datavzrd variables document, failing closed on leftovers.
 
     With metadata, substitute all eight tokens through render_variables_document
-    (which validates metadata and rejects unknown placeholders). Without
-    metadata, the document must already be concrete: the shipped tokenized
+    (which validates metadata and rejects unknown template placeholders).
+    Without metadata, the document must already be concrete: only the eight
+    workflow template tokens (`__SAMPLE_ID__`, `__GROUP_NAME__`, ...) are
+    treated as unresolved, so pre-rendered metadata values containing paired
+    underscores (e.g. `G__1__2`) are not falsely rejected. The shipped tokenized
     templates therefore fail with an actionable error instead of silently
     passing `__SAMPLE_ID__`-style strings to datavzrd.
     """
     if metadata:
         return render_variables_document(document, metadata)
-    leftover = unresolved_placeholders(document)
+    computed = unresolved_placeholders(document)
+    leftover = [token for token in computed if token in TOKENS]
     if leftover:
         raise ValueError(
             "unresolved report variables placeholder(s): "

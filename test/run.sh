@@ -664,8 +664,14 @@ python3 -I test/test_population_annotation.py
 echo "==> sample/group parameterization"
 OXO="$OXO" python3 -I test/test_sample_parameterization.py
 
+echo "==> somalier --samples-from-env branches (executed with lightweight stubs)"
+python3 -I test/test_somalier_env_modes.py
+
 echo "==> engine scenario invalidation and fail-closed metadata"
 OXO="$OXO" python3 -I test/test_engine_guards.py
+
+echo "==> documented minimum-engine metadata/scenario startup probe"
+OXO="$OXO" python3 -I test/test_min_engine.py
 
 echo "==> docs/config drift guards"
 # Sample metadata keys drive every path: documented in README/config, with a

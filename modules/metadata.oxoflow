@@ -17,12 +17,14 @@
 #   * datatype outside dna/rna, calling outside the supported port modes, or
 #     a non-empty population_db_alias that differs from sample_alias.
 #
-# Values reach scripts/validate_metadata.py through rule-level envvars, which
-# the engine passes to the process environment rather than interpolating into
-# shell text; spaces/quotes in overrides therefore produce a clear validation
-# error instead of a broken command. The validator is stdlib-only Python 3
-# (documented host requirement) and is also the source of the safe samples
-# JSON used by the somalier rules.
+# Values reach scripts/validate_metadata.py through rule-level envvars with
+# {config.*} placeholders, which the engine expands and passes to the process
+# environment rather than interpolating into shell text (requires oxo-flow
+# >= 0.17.0, the first release with envvars placeholder expansion); spaces/
+# quotes in overrides therefore produce a clear validation error instead of a
+# broken command. The validator is stdlib-only Python 3 (documented host
+# requirement) and is also the source of the safe samples JSON used by the
+# somalier rules.
 
 [workflow]
 name = "metadata"

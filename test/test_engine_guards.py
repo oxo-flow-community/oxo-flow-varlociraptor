@@ -165,6 +165,18 @@ def check_invalidation(repo, env):
         "custom scenario_file edit reused the stale scenario"
     )
 
+    # 2b. R3-5: scenario_file reaches argparse via envvar + --scenario-file=;
+    # leading-hyphen and quote-containing paths must work.
+    for weird_name in ("-xscenario.yaml", 'quote"scenario.yaml'):
+        weird = repo / weird_name
+        weird.write_text(CUSTOM_SCENARIO)
+        proc = run_target(
+            repo, env, "sample_alias=sampleA", "sample_purity=0.5",
+            "scenario_file=" + weird_name,
+        )
+        assert proc.returncode == 0, (weird_name, proc.stdout, proc.stderr)
+        assert scenario.read_text() == CUSTOM_SCENARIO, weird_name
+
     # 3. Invalid custom scenario is rejected; no stale output survives.
     custom.write_text(CUSTOM_SCENARIO.replace(
         "  sampleA:\n", "  wrongAlias:\n", 1
@@ -175,12 +187,18 @@ def check_invalidation(repo, env):
     assert log.is_file() and "sample keys" in log.read_text(), log.read_text()
     assert not scenario.exists(), "invalid custom scenario left a stale/new scenario output"
 
-    # 4. N4: malformed YAML fails in validation before copying.
-    custom.write_text("samples: {sampleA: {}, normal: {}\n")
-    proc = run_target(repo, env, *args)
-    assert proc.returncode != 0, "malformed custom scenario YAML was accepted"
-    assert "could not be parsed" in log.read_text(), log.read_text()
-    assert not scenario.exists(), "malformed custom scenario left a scenario output"
+    # 4. N4/R3-2: malformed or Varlociraptor-incompatible YAML fails before copying.
+    invalid_custom = [
+        ("samples: {sampleA: {}, normal: {}\n", "could not be parsed"),
+        ("\ufeff" + CUSTOM_SCENARIO, "UTF-8 BOM"),
+        ("foo: 1\n" + CUSTOM_SCENARIO, "unknown top-level"),
+    ]
+    for content, expected in invalid_custom:
+        custom.write_text(content)
+        proc = run_target(repo, env, *args)
+        assert proc.returncode != 0, f"invalid custom scenario YAML was accepted: {expected}"
+        assert expected in log.read_text(), (expected, log.read_text())
+        assert not scenario.exists(), "invalid custom scenario left a scenario output"
     print("  invalidation: renderer/config/custom-scenario edits rerun without --rerun; invalid custom rejected")
 
 

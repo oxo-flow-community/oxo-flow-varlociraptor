@@ -8,9 +8,11 @@ scenario and report entry:
     gated branches) moves every command away from the default literals;
   * render_scenario.py renders the default scenario byte-identically, quotes
     YAML-ambiguous alias keys, honours sample_alias/sample_purity, validates
-    and copies custom scenario YAML (PyYAML: anchors/merges/multi-line flow/
-    BOM accepted; malformed YAML and non-string keys rejected), and rejects
-    invalid purity/identifiers, wrong sample keys or missing default events;
+    and copies custom scenario YAML strictly to Varlociraptor's serde_yaml 0.8
+    contract (inline anchors/aliases and multi-line flow accepted; BOM, merge
+    keys, unknown fields, malformed YAML and non-string keys rejected), and
+    rejects invalid purity/identifiers, wrong sample keys or missing default
+    events;
   * report_variables.py substitutes the datavzrd metadata tokens (without
     rescanning substituted values containing paired __), reproduces the prior
     baseline variables documents (including the fusions report under its
@@ -299,7 +301,6 @@ def check_render_scenario():
     )
     valid_yaml_styles = {
         "block": CUSTOM_SCENARIO,
-        "bom": "﻿" + CUSTOM_SCENARIO,
         "flow": (
             "---\n"
             "samples: {sampleA: {}, normal: {}}\n"
@@ -307,23 +308,17 @@ def check_render_scenario():
             "somatic_tumor_high: 'c', somatic_normal: 'd', germline_hom: 'e', "
             "germline_het: 'f'}\n"
         ),
-        "anchor": (
-            "base: &samples\n"
-            "  sampleA: {}\n"
-            "  normal: {}\n"
-            "samples: *samples\n" + events
-        ),
         "inline_anchor": (
             "samples: &samples\n"
             "  sampleA: {}\n"
             "  normal: {}\n" + events
         ),
-        "merge": (
-            "base: &samples\n"
-            "  sampleA: {}\n"
-            "  normal: {}\n"
+        "alias_in_samples": (
             "samples:\n"
-            "  <<: *samples\n" + events
+            "  sampleA: &base_sample\n"
+            "    resolution: 0.01\n"
+            "    universe: \"[0.0,1.0]\"\n"
+            "  normal: *base_sample\n" + events
         ),
         "multiline_flow": (
             "samples: {\n"
@@ -340,16 +335,77 @@ def check_render_scenario():
             "}\n"
         ),
     }
+    # R3-2: match Varlociraptor's serde_yaml 0.8 / deny_unknown_fields
+    # contract — BOM, merge keys and unknown fields are rejected, not accepted.
     malformed_yaml = {
-        "unclosed_samples": "samples: {sampleA: {}, normal: {}\n" + events,
+        "unclosed_samples": (
+            "samples: {sampleA: {}, normal: {}\n" + events,
+            "could not be parsed",
+        ),
         "unclosed_events": (
             "samples: {sampleA: {}, normal: {}}\n"
             "events: {somatic_tumor_low: a, somatic_tumor_medium: b, "
             "somatic_tumor_high: c, somatic_normal: d, germline_hom: e, "
-            "germline_het: f\n"
+            "germline_het: f\n",
+            "could not be parsed",
         ),
-        "trailing_garbage": "samples: {sampleA: {}, normal: {}} GARBAGE\n" + events,
-        "unbalanced_quote": "samples:\n  'sampleA: {}\n  normal: {}\n" + events,
+        "trailing_garbage": (
+            "samples: {sampleA: {}, normal: {}} GARBAGE\n" + events,
+            "could not be parsed",
+        ),
+        "unbalanced_quote": (
+            "samples:\n  'sampleA: {}\n  normal: {}\n" + events,
+            "could not be parsed",
+        ),
+        "bom": (
+            "﻿" + CUSTOM_SCENARIO,
+            "UTF-8 BOM",
+        ),
+        "top_level_anchor_base": (
+            "base: &b\n  sampleA: {}\n  normal: {}\n"
+            "samples: *b\n" + events,
+            "unknown top-level",
+        ),
+        "merge_top_level_base": (
+            "base: &b\n  sampleA: {}\n  normal: {}\n"
+            "samples:\n  <<: *b\n" + events,
+            "merge key",
+        ),
+        "merge_inline": (
+            "samples:\n  sampleA: {resolution: 0.01}\n"
+            "  normal:\n    <<: {resolution: 0.1}\n" + events,
+            "merge key",
+        ),
+        "unknown_top_level": (
+            "foo: 1\nsamples:\n  sampleA: {}\n  normal: {}\n" + events,
+            "unknown top-level",
+        ),
+        "unknown_sample_field": (
+            "samples:\n  sampleA: {bogus: 1}\n  normal: {}\n" + events,
+            "unknown field",
+        ),
+        "bad_contamination": (
+            "samples:\n  sampleA: {contamination: {by: normal}}\n"
+            "  normal: {}\n" + events,
+            "contamination requires",
+        ),
+        "bad_resolution": (
+            "samples:\n  sampleA: {resolution: 2.0}\n  normal: {}\n" + events,
+            "resolution",
+        ),
+        "bad_species_field": (
+            "samples:\n  sampleA: {}\n  normal: {}\n" + events
+            + "species:\n  bogus: 1\n",
+            "unknown field",
+        ),
+        "bad_formula_type": (
+            "samples:\n  sampleA: {}\n  normal: {}\n"
+            "events:\n"
+            "  somatic_tumor_low: [a]\n  somatic_tumor_medium: b\n"
+            "  somatic_tumor_high: c\n  somatic_normal: d\n"
+            "  germline_hom: e\n  germline_het: f\n",
+            "formula string",
+        ),
     }
 
     with tempfile.TemporaryDirectory(prefix="render-scenario-") as tmp_name:
@@ -438,7 +494,7 @@ def check_render_scenario():
                 assert expected in str(exc), (expected, str(exc))
             else:
                 raise AssertionError(f"invalid custom scenario was not rejected ({expected})")
-        for name, doc in malformed_yaml.items():
+        for name, (doc, expected_error) in malformed_yaml.items():
             bad_doc = tmp / f"malformed-{name}.yaml"
             bad_doc.write_text(doc)
             try:
@@ -450,7 +506,7 @@ def check_render_scenario():
                     ]
                 )
             except SystemExit as exc:
-                assert "could not be parsed" in str(exc), (name, str(exc))
+                assert expected_error in str(exc), (name, expected_error, str(exc))
             else:
                 raise AssertionError(f"malformed YAML ({name}) was accepted")
         bad = tmp / "missing.yaml"
@@ -493,7 +549,10 @@ def check_render_scenario_rule_shell():
             .replace("{output}", str(out))
             .replace("{log}", str(log))
         )
-        proc = run(["bash", str(script)], cwd=tmp)
+        proc = run(
+            ["bash", str(script)], cwd=tmp,
+            env=dict(os.environ, OXO_SCENARIO_FILE=""),
+        )
         assert proc.returncode == 0, proc.stdout + proc.stderr
         text = out.read_text()
         assert "  sampleA:\n" in text and "fraction: 0.2" in text
@@ -514,7 +573,10 @@ def check_render_scenario_rule_shell():
             .replace("{output}", str(out2))
             .replace("{log}", str(log))
         )
-        proc = run(["bash", str(script2)], cwd=tmp)
+        proc = run(
+            ["bash", str(script2)], cwd=tmp,
+            env=dict(os.environ, OXO_SCENARIO_FILE=str(custom)),
+        )
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert out2.read_text() == custom.read_text()
     print("  render_scenario rule shells: default render and custom validate/copy executed")
@@ -690,6 +752,9 @@ def check_report_variables():
         else:
             assert "A__BOGUS__2" in text, (label, text)
         assert rv.prepare_variables_document(doc, underscore_meta) == rendered
+        # R3-3: the pre-rendered no-metadata path must also accept concrete
+        # values containing paired underscores.
+        assert rv.prepare_variables_document(rendered, None) == rendered
     # Direct datavzrd invocation with the shipped templates and no metadata
     # flags must fail closed instead of emitting __SAMPLE_ID__ strings.
     for doc in (variant_doc, coverage_doc, fusion_doc):
@@ -712,7 +777,7 @@ def check_report_variables():
     for token in (
         "--sample-id", "--group-name", "--sample-alias", "--sample-platform",
         "--sample-purity", "--umi-read", "--datatype", "--calling",
-        "prepare_variables_document", "Any unresolved `__...__` placeholder fails closed",
+        "prepare_variables_document", "when none are passed the variables document must",
     ):
         assert token in datavzrd_text, f"datavzrd.py missing {token!r}"
     print("  report_variables: baselines match prior files; override; placeholder/purity/metadata fail-closed; direct datavzrd tokens rejected")
@@ -868,6 +933,8 @@ def check_guard_wiring():
     assert scenario_rule.get("expand_inputs") == [
         {"pattern": "{scenario_file}", "variables": {"scenario_file": "config.scenario_file"}}
     ]
+    assert "--scenario-file=\"$OXO_SCENARIO_FILE\"" in scenario_rule["shell"]
+    assert scenario_rule["envvars"]["OXO_SCENARIO_FILE"] == "{config.scenario_file}"
     assert "render_scenario_custom" not in rules
     # N5: no rule declares an empty input path (engine keeps it in plan inputs
     # and lint warns W020); render_scenario uses input + expand_inputs instead.
@@ -933,6 +1000,7 @@ def check_guard_wiring():
     assert "umi_read=BX" not in readme
     assert "default scenario expects `tumor`" not in readme
     assert "Host Python 3" in readme and "PyYAML" in readme
+    assert "scenario validation on every run" in readme
     assert "no fastp UMI extraction" in readme
     assert "population_db_alias` empty follows" in readme
     assert "somatic_tumor_low" in readme and "sample keys must be exactly" in readme
@@ -942,6 +1010,16 @@ def check_guard_wiring():
     assert "`samples.schema.yaml` platform enum" in readme
     assert "calling::render_scenario_default" not in readme  # single rule contract
     assert "calling::render_scenario" in readme
+    assert "oxo-flow >= 0.17.0" in readme
+    assert "oxo-flow >= 0.12.0" not in readme
+    assert "merge keys (`<<`) and UTF-8 BOMs are rejected" in readme
+    assert "merge keys ... are accepted" not in readme
+    metadata = json.loads((ROOT / "metadata.json").read_text())
+    assert metadata["installation"]["engine"].startswith("oxo-flow >= 0.17.0")
+    assert "PyYAML for scenario validation on every run, default and custom" in " ".join(
+        metadata["installation"]["requirements"]
+    )
+    assert 'min_version = "0.17.0"' in main_text
     print("  guard wiring: validator dependency on every rule; safe JSON/quoted metadata; docs aligned")
 
 

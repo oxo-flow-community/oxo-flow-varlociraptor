@@ -57,7 +57,9 @@ name = "calling"
 # path is declared and lint W020/W031 stay clean; the engine logs a zero-input
 # advisory for the inactive pattern). Editing the renderer or configured
 # custom file, or changing alias/purity/group in the command, invalidates and
-# reruns the rule without --rerun.
+# reruns the rule without --rerun. scenario_file reaches the script through a
+# rule envvar + --scenario-file=VALUE (argparse accepts leading-hyphen paths;
+# the envvar avoids shell re-parsing quotes).
 [[rules]]
 name = "render_scenario"
 depends_on = ["metadata::validate_metadata"]
@@ -71,9 +73,12 @@ shell = """(set -euo pipefail
 mkdir -p results/scenarios
 python3 scripts/render_scenario.py --group "{config.group_name}" \
   --alias "{config.sample_alias}" --purity "{config.sample_purity}" \
-  --scenario-file "{config.scenario_file}" --output {output}
+  --scenario-file="$OXO_SCENARIO_FILE" --output {output}
 test -s {output}) 2> {log}"""
 log = "logs/scenarios/{config.group_name}.log"
+
+[rules.envvars]
+OXO_SCENARIO_FILE = "{config.scenario_file}"
 
 # ---- upstream rule: varlociraptor_alignment_properties ---------------------
 [[rules]]

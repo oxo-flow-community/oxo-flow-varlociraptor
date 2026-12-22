@@ -31,3 +31,12 @@ jobs:
 
       - name: Validate, lint, dry-run
         run: ./test/run.sh
+
+      - name: Verify documented minimum engine v0.17.0 metadata/scenario probe
+        run: |
+          curl -fL -o oxo-flow-v0.17.0.tar.gz \
+            https://github.com/Traitome/oxo-flow/releases/download/v0.17.0/oxo-flow-v0.17.0-x86_64-unknown-linux-gnu.tar.gz
+          mkdir -p /tmp/oxo-0.17.0
+          tar xzf oxo-flow-v0.17.0.tar.gz -C /tmp/oxo-0.17.0
+          /tmp/oxo-0.17.0/oxo-flow --version
+          OXO=/tmp/oxo-0.17.0/oxo-flow python3 -I test/test_min_engine.py

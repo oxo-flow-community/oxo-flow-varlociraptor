@@ -22,9 +22,11 @@ The eight optional metadata flags fill the `__SAMPLE_ID__`, `__GROUP_NAME__`,
 `__UMI_READ__`, `__DATATYPE__` and `__CALLING__` placeholders in the shipped
 variables templates (shared with the workflow sample metadata; values are
 validated through scripts/report_variables.py). When metadata flags are
-passed all eight are required; when none are passed the variables document
-must already be concrete. Any unresolved `__...__` placeholder fails closed
-instead of silently reaching the rendered report.
+passed all eight are required and any unresolved template `__...__`
+placeholder fails closed; when none are passed the variables document must
+already be concrete (no remaining workflow tokens such as `__SAMPLE_ID__`),
+otherwise preparation fails closed instead of silently reaching the rendered
+report.
 
 --spells-dir is optional (default empty). When set, every datavzrd `spell`
 url in the yte-rendered report that is a version pattern

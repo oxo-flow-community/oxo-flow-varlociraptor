@@ -35,8 +35,12 @@ your own data does not require editing the workflow modules.
 
 ### 1. Install oxo-flow
 
-Requires **oxo-flow >= 0.12.0**. CI runs the acceptance suite on the pinned
-release **v0.35.0** (the current workflow has also been validated on 0.38.0).
+Requires **oxo-flow >= 0.17.0** — the first release that expands
+`{config.*}` placeholders in rule-level `envvars` (used by metadata
+validation, custom-scenario path passing and QC metadata helpers). CI runs the
+acceptance suite on the pinned release **v0.35.0**; the workflow has also been
+validated on v0.38.0, and the metadata/scenario startup path is verified on
+the stated minimum v0.17.0.
 Install the pinned Linux release:
 
 ```bash
@@ -112,8 +116,9 @@ cd oxo-flow-varlociraptor
   (standard library only) and `python3 scripts/render_scenario.py` in the
   system environment (they have no conda environment of their own), so a
   `python3` interpreter must be on `PATH` before any tool environment is used.
-  `calling::render_scenario` requires PyYAML (`python3-yaml` or `pyyaml`) to
-  parse and validate custom scenario YAML with real YAML semantics. The test
+  `calling::render_scenario` requires PyYAML (`python3-yaml` or `pyyaml`) for
+  scenario validation on every run (both the generated default scenario and
+  custom scenario files are validated before writing/copying). The test
   suite's YAML cases also require PyYAML. `scripts/datavzrd.py` and the
   somalier helpers run Python from their pinned conda environments.
 - **Disk** — the reference downloads under `resources/` are large (pangenome
@@ -264,25 +269,33 @@ Useful per-sample branches:
   before mapping; values outside `""`, `fq1`, `fq2`, `both` are rejected by
   `metadata::validate_metadata`.
 - **Custom scenario**: a non-empty `--arg scenario_file=/path/scenario.yaml`
-  is parsed with PyYAML (anchors/aliases, merge keys, multi-line flow
-  mappings, comments and UTF-8 BOM are accepted; malformed YAML is rejected),
-  validated and copied verbatim to `results/scenarios/<group_name>.yaml`.
-  Sample and event keys must be YAML strings: sample keys must be exactly
-  `sample_alias` and `normal` (quote numeric/keyword aliases such as `"123"`
-  or `"true"`), and the six upstream default events (`somatic_tumor_low`,
-  `somatic_tumor_medium`, `somatic_tumor_high`, `somatic_normal`,
-  `germline_hom`, `germline_het`) are required because the variant/fusion
-  table and MAF retain lists are fixed to them; `sample_purity` is still
-  validated in `[0, 1]` even when a custom file is supplied. With the empty
-  default, the scenario is rendered from `sample_alias` and `sample_purity`
-  (the upstream `config/scenario.yaml` template), quoting generated sample
-  keys whenever needed to stay a YAML string. A reference rendering for the
-  default values is kept at `resources/scenarios/SRR702070_group.yaml`. The
-  renderer script and the configured custom file are declared rule inputs
-  (`input` + `expand_inputs`), so editing either invalidates and reruns
-  `calling::render_scenario` without `--rerun`; no empty input path is
-  declared (when `scenario_file` is empty the engine logs an advisory for the
-  inactive `expand_inputs` pattern).
+  is strictly validated against Varlociraptor's serde_yaml 0.8 scenario
+  contract and copied verbatim to `results/scenarios/<group_name>.yaml`.
+  Top-level keys are limited to `expressions`, `events`, `samples` and
+  `species`; unknown fields (including in sample/species/contamination
+  mappings), YAML merge keys (`<<`) and UTF-8 BOMs are rejected because
+  yaml-rust 0.4.5 / serde_yaml 0.8 do not skip BOMs or apply merge keys and
+  deserialize into `deny_unknown_fields` structs. Inline anchors/aliases,
+  multi-line flow mappings, comments and document markers remain accepted;
+  malformed YAML is rejected. Sample and event keys must be YAML strings:
+  sample keys must be exactly `sample_alias` and `normal` (quote
+  numeric/keyword aliases such as `"123"` or `"true"`), and the six upstream
+  default events (`somatic_tumor_low`, `somatic_tumor_medium`,
+  `somatic_tumor_high`, `somatic_normal`, `germline_hom`, `germline_het`) are
+  required because the variant/fusion table and MAF retain lists are fixed to
+  them; `sample_purity` is still validated in `[0, 1]` even when a custom file
+  is supplied. With the empty default, the scenario is rendered from
+  `sample_alias` and `sample_purity` (the upstream `config/scenario.yaml`
+  template), quoting generated sample keys whenever needed to stay a YAML
+  string. A reference rendering for the default values is kept at
+  `resources/scenarios/SRR702070_group.yaml`. The renderer script and the
+  configured custom file are declared rule inputs (`input` + `expand_inputs`),
+  so editing either invalidates and reruns `calling::render_scenario` without
+  `--rerun`; no empty input path is declared (when `scenario_file` is empty
+  the engine logs an advisory for the inactive `expand_inputs` pattern).
+  `scenario_file` is passed via a rule envvar with `--scenario-file=VALUE`, so
+  paths with spaces, quotes or a leading hyphen reach argparse safely instead
+  of failing as an option or shell syntax error.
 - **Targeted panel / offline references**: see `target_regions` in
   Configuration and "Offline / pre-staged references" above.
 
@@ -302,7 +315,7 @@ paths are driven by the `[config]` keys below.
 | `sample_alias` | `tumor` | sample alias in the scenario, VCF sample columns, report tables and MAF |
 | `sample_platform` | `ILLUMINA` | sequencing platform written to read-group `PL` fields and sample metadata; upstream enum (`CAPILLARY`, `LS454`, `ILLUMINA`, `SOLID`, `HELICOS`, `IONTORRENT`, `ONT`, `PACBIO`) plus port extensions `DNBSEQ`/`MGI` |
 | `sample_purity` | `1.0` | tumor purity in `[0, 1]`; scenario contamination fraction = `1.0 - purity` |
-| `scenario_file` | `""` | optional hand-authored scenario YAML parsed with PyYAML, validated and copied verbatim to `results/scenarios/{group_name}.yaml`; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
+| `scenario_file` | `""` | optional hand-authored scenario YAML validated against Varlociraptor's strict serde_yaml 0.8 schema (top keys `expressions`/`events`/`samples`/`species`; no BOM/merge keys/unknown fields) and copied verbatim to `results/scenarios/{group_name}.yaml`; requires string sample keys `sample_alias` + `normal` and the six default events; empty renders the default from `sample_alias`/`sample_purity` |
 | `skip_ref_downloads` | `false` | `true` when reference databases are pre-placed at the `ref::` resource paths |
 | `skip_pangenome_autoindex` | `false` | `true` skips `ref::pangenome_autoindex`; the five Giraffe index files must be staged at the declared `resources/pangenome.homo_sapiens.GRCh38.*` paths |
 | `delly_excluded_regions` | `""` | local copy of delly's excluded-regions BED; empty downloads the file pinned to commit `c985b9fc…`; a local path copies to `results/regions/human.hg38.delly_excluded.bed` without network |
@@ -468,9 +481,10 @@ Further gates inside the default-path modules: `target_regions`,
 - **Verification scope** — the default path was live-tested with oxo-flow
   0.35.1 on the fixtures with staged references; the current revision is
   validated with `oxo-flow validate`/`lint`/`dry-run`/`debug` (default and
-  gated branches) and executed offline tests, and CI runs `test/run.sh` on
-  pinned v0.35.0. Gated branch modules are exercised by planning/contract and
-  executed unit tests, not by a full live run of every branch.
+  gated branches) and executed offline tests; CI runs `test/run.sh` on pinned
+  v0.35.0 and probes the documented minimum v0.17.0 metadata/scenario startup
+  path. Gated branch modules are exercised by planning/contract and executed
+  unit tests, not by a full live run of every branch.
 
 ## Test
 
@@ -490,7 +504,7 @@ static contract and executed-shell tests in `test/check_audit_contracts.py`,
 `test/test_audit_contracts.py`, `test/test_audit_fixes.py`,
 `test/test_population_annotation.py` and the rendered-shell checks. Tests that
 need optional tools (vembrane, pandas/pysam, R) skip with a message when the
-tool is unavailable; CI pins oxo-flow v0.35.0. The suite runs in temporary
+tool is unavailable; CI pins oxo-flow v0.35.0 and probes the minimum v0.17.0. The suite runs in temporary
 directories and never deletes a pre-existing `results/` or reference files.
 
 ## Source and license
