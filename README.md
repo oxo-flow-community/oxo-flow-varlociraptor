@@ -111,16 +111,22 @@ cd oxo-flow-varlociraptor
   upstream v6.13.1 wrapper environment) while the annotation and cache rules
   target the Ensembl release **111** cache/plugins (upstream `ref.release:
   111`); that binary/cache pairing is upstream-faithful, not a port deviation.
-- **Host Python 3 + PyYAML** — `metadata::validate_metadata` and
-  `calling::render_scenario` run `python3 scripts/validate_metadata.py`
-  (standard library only) and `python3 scripts/render_scenario.py` in the
-  system environment (they have no conda environment of their own), so a
-  `python3` interpreter must be on `PATH` before any tool environment is used.
-  `calling::render_scenario` requires PyYAML (`python3-yaml` or `pyyaml`) for
-  scenario validation on every run (both the generated default scenario and
-  custom scenario files are validated before writing/copying). The test
-  suite's YAML cases also require PyYAML. `scripts/datavzrd.py` and the
-  somalier helpers run Python from their pinned conda environments.
+- **Python / PyYAML (pinned conda env)** — `metadata::validate_metadata`
+  (`python3 scripts/validate_metadata.py`, standard library only) and
+  `calling::render_scenario` (`python3 scripts/render_scenario.py`) run in
+  the shared pinned conda environment `envs/python.yaml`
+  (`conda-forge::python=3.12.16` + `conda-forge::pyyaml=6.0.5`), built and
+  activated by the engine as a content-addressed conda environment like
+  every other rule environment. PyYAML provides scenario validation on every run
+  (both the generated default scenario and custom scenario files are validated
+  before writing/copying). Workflow rules do **not** require a host `python3` or
+  `python3-yaml`; only running the repository unit-test suite itself
+  (`test/*.py` imports `render_scenario.py` and `yaml` on the interpreter
+  launching `test/run.sh`) needs PyYAML on that test-runner Python. Every
+  other rule invoking Python (`scripts/datavzrd.py`, the somalier helpers,
+  table/primer/metadata helpers) likewise declares and runs in a pinned
+  conda environment (`envs/datavzrd.yaml`, `envs/pystats.yaml`,
+  `envs/vep_plugins.yaml`, `envs/python.yaml`).
 - **Disk** — the reference downloads under `resources/` are large (pangenome
   graph ~4.2 GB, known-variants VCF ~12 GB, VEP cache ~26 GB, genome ~3 GB and
   annotation ~1.4 GB unpacked; about 44 GB compressed / 50 GB unpacked total,

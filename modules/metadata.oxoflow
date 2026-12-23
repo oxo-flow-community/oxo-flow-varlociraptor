@@ -22,9 +22,10 @@
 # environment rather than interpolating into shell text (requires oxo-flow
 # >= 0.17.0, the first release with envvars placeholder expansion); spaces/
 # quotes in overrides therefore produce a clear validation error instead of a
-# broken command. The validator is stdlib-only Python 3 (documented host
-# requirement) and is also the source of the safe samples JSON used by the
-# somalier rules.
+# broken command. The validator is stdlib-only Python 3 and runs in the
+# shared pinned conda environment envs/python.yaml (python + PyYAML, shared
+# with calling::render_scenario) so no host python3 is required; it is also
+# the source of the safe samples JSON used by the somalier rules.
 
 [workflow]
 name = "metadata"
@@ -49,3 +50,6 @@ OXO_UMI_READ = "{config.umi_read}"
 OXO_DATATYPE = "{config.datatype}"
 OXO_CALLING = "{config.calling}"
 OXO_POPULATION_DB_ALIAS = "{config.population_db_alias}"
+
+[rules.environment]
+conda = "envs/python.yaml"

@@ -65,6 +65,97 @@ def clean_shell(shell):
     return re.sub(r"(?m)^\s*#.*$", "", shell)
 
 
+def iter_rule_infos(root):
+    """Return [{'file', 'name', 'shell', 'conda'}] for every rule in main/modules.
+
+    Works both with tomllib (Python >= 3.11) and without it so the contract
+    also holds when `python3 -I test/check_audit_contracts.py` runs on 3.9/3.10.
+    """
+    infos = []
+    paths = [root / "main.oxoflow"] + sorted((root / "modules").glob("*.oxoflow"))
+    for path in paths:
+        if not path.exists():
+            continue
+        text = path.read_text()
+        if tomllib is not None:
+            for rule in tomllib.loads(text).get("rules", []):
+                env = rule.get("environment") or {}
+                conda = env.get("conda", "") if isinstance(env, dict) else ""
+                infos.append({
+                    "file": path.name,
+                    "name": rule.get("name", ""),
+                    "shell": rule.get("shell", ""),
+                    "conda": conda or "",
+                })
+            continue
+        header_re = re.compile(r"^\[(rules(?:\.[A-Za-z0-9_]+)?|[A-Za-z_][A-Za-z0-9_.-]*)\]\s*$")
+        for chunk in re.split(r"(?m)^\[\[rules\]\]\s*$", text)[1:]:
+            kept = []
+            for line in chunk.splitlines():
+                m = header_re.match(line)
+                if m and m.group(1) != "rules" and not m.group(1).startswith("rules."):
+                    break
+                kept.append(line)
+            block = "\n".join(kept)
+            name = field(block, "name").strip('"')
+            conda = ""
+            in_env = False
+            for line in block.splitlines():
+                s = line.strip()
+                if s.startswith("["):
+                    in_env = (s == "[rules.environment]")
+                    continue
+                if in_env:
+                    cm = re.match(r'^conda\s*=\s*"([^"]*)"', s)
+                    if cm:
+                        conda = cm.group(1)
+                        break
+            infos.append({
+                "file": path.name,
+                "name": name,
+                "shell": shell_of(block),
+                "conda": conda,
+            })
+    return infos
+
+
+def env_dependency_pins(spec_path):
+    """Map top-level conda dependency name -> pinned version (None if unpinned)."""
+    pins = {}
+    if not spec_path.is_file():
+        return pins
+    in_deps = False
+    dep_indent = None
+    for raw in spec_path.read_text().splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if not raw[0].isspace():
+            in_deps = raw.split(":", 1)[0].strip() == "dependencies"
+            dep_indent = None
+            continue
+        if not in_deps:
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        item = raw.strip()
+        if item == "pip:" or not item.startswith("- "):
+            continue
+        if dep_indent is None:
+            dep_indent = indent
+        elif indent != dep_indent:
+            continue
+        m = re.match(
+            r"^(?:[A-Za-z0-9_.-]+::)?([A-Za-z0-9_.-]+)\s*(?:==|=)?([^=\s#]+)?",
+            item[2:].strip(),
+        )
+        if m:
+            ver = m.group(2)
+            # Bare names with no '=' must record None (unpinned), not name text.
+            if "=" not in item:
+                ver = None
+            pins[m.group(1).lower()] = ver
+    return pins
+
+
 def logical_commands(shell):
     flat = re.sub(r"\\\s*\n\s*", " ", clean_shell(shell))
     return [line.strip() for line in flat.splitlines() if line.strip()]
@@ -466,6 +557,49 @@ def check(root):
         if path.stem not in referenced:
             err(f"envs/{path.name} is not referenced by any rule")
 
+    # 10b. Python interpreter environments: no rule may depend on an implicit
+    # host python3/python (live failure: calling::render_scenario ran under
+    # host python3 lacking PyYAML). Every rule invoking python/python3 must
+    # declare a conda env that pins python, and render_scenario's env must
+    # also pin pyyaml.
+    py_invoke_re = re.compile(r"(?<![\w./-])python3?(?![\w./-])")
+    infos = iter_rule_infos(root)
+    py_env_rules = 0
+    seen_names = set()
+    for info in infos:
+        seen_names.add(info["name"])
+        shell_lines = [
+            line.split("#", 1)[0] for line in clean_shell(info["shell"]).splitlines()
+        ]
+        if not any(py_invoke_re.search(line) for line in shell_lines):
+            continue
+        py_env_rules += 1
+        label = f"{info['file']}:{info['name']}"
+        conda = info["conda"]
+        if not conda:
+            err(f"{label}: shell invokes python/python3 but declares no conda environment")
+            continue
+        spec_path = root / conda
+        if not conda.startswith("envs/") or not spec_path.is_file():
+            err(f"{label}: conda environment {conda!r} is missing or outside envs/")
+            continue
+        pins = env_dependency_pins(spec_path)
+        if not pins.get("python"):
+            err(
+                f"{label}: conda env {conda} must pin python=<version> "
+                f"(pin {pins.get('python')!r})"
+            )
+        if info["name"] == "render_scenario" and not pins.get("pyyaml"):
+            err(
+                f"render_scenario: conda env {conda} must pin pyyaml=<version> "
+                f"for scenario validation (pin {pins.get('pyyaml')!r})"
+            )
+    for required_py_rule in ("render_scenario", "validate_metadata"):
+        if required_py_rule not in seen_names:
+            err(f"python environment guard: expected rule {required_py_rule} missing")
+    if py_env_rules == 0:
+        err("python environment guard matched zero python-invoking rules (parser broken?)")
+
     # 11. Stale docstrings / thread literals / helper script.
     ctx_script = (root / "scripts" / "create_mutational_context.py").read_text()
     if "sys.exit(main())" not in ctx_script or "raise ContextError" not in ctx_script:
@@ -581,6 +715,13 @@ def check(root):
     ):
         if rule_name not in metadata.get("scope", []):
             err(f"metadata.json scope missing new rule {rule_name}")
+    req_text = " ".join(
+        metadata.get("installation", {}).get("requirements", [])
+    )
+    if "Host Python 3" in readme or "envs/python.yaml" not in readme:
+        err("README must document envs/python.yaml and must not claim host Python 3 for rules")
+    if "host python3 is required" in req_text.lower() or "envs/python.yaml" not in req_text:
+        err("metadata.json installation requirements must point to envs/python.yaml, not host python3")
 
     return errors
 
