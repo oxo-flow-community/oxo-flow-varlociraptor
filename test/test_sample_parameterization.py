@@ -1502,6 +1502,27 @@ def check_guard_wiring():
     ]
     assert "--scenario-file=\"$OXO_SCENARIO_FILE\"" in scenario_rule["shell"]
     assert scenario_rule["envvars"]["OXO_SCENARIO_FILE"] == "{config.scenario_file}"
+    # Python rules must declare conda environments providing python (and
+    # PyYAML for render_scenario); never implicit host python3.
+    py_re = re.compile(r"(?<![\w./-])python3?(?![\w./-])")
+    for name, (path, rule) in rules.items():
+        if not py_re.search(rule.get("shell", "")):
+            continue
+        env = rule.get("environment") or {}
+        conda = env.get("conda", "")
+        assert conda and (ROOT / conda).is_file(), (
+            f"{path.name}:{name} runs python/python3 without a conda env spec"
+        )
+        deps = (ROOT / conda).read_text()
+        assert re.search(r"(?m)^\s*-\s*(?:conda-forge::)?python=[^\s#]+", deps), (
+            f"{name}: {conda} does not pin python"
+        )
+        if name == "render_scenario":
+            assert re.search(r"(?m)^\s*-\s*(?:conda-forge::)?pyyaml=[^\s#]+", deps), (
+                f"{name}: {conda} does not pin pyyaml"
+            )
+    assert vrule.get("environment", {}).get("conda") == "envs/python.yaml"
+    assert scenario_rule.get("environment", {}).get("conda") == "envs/python.yaml"
     assert "render_scenario_custom" not in rules
     # N5: no rule declares an empty input path (engine keeps it in plan inputs
     # and lint warns W020); render_scenario uses input + expand_inputs instead.
@@ -1566,7 +1587,8 @@ def check_guard_wiring():
     readme = (ROOT / "README.md").read_text()
     assert "umi_read=BX" not in readme
     assert "default scenario expects `tumor`" not in readme
-    assert "Host Python 3" in readme and "PyYAML" in readme
+    assert "envs/python.yaml" in readme and "PyYAML" in readme
+    assert "Host Python 3" not in readme
     assert "scenario validation on every run" in readme
     assert "no fastp UMI extraction" in readme
     assert "population_db_alias` empty follows" in readme
@@ -1597,6 +1619,7 @@ def check_guard_wiring():
     assert "PyYAML for scenario validation on every run, default and custom" in " ".join(
         metadata["installation"]["requirements"]
     )
+    assert "envs/python.yaml" in " ".join(metadata["installation"]["requirements"])
     assert 'min_version = "0.17.0"' in main_text
     print("  guard wiring: validator dependency on every rule; safe JSON/quoted metadata; docs aligned")
 

@@ -7,7 +7,10 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Engine guard tests execute ~45 metadata/scenario runs through their
+    # declared conda env (`conda run` + per-process `conda env list` probes),
+    # plus pre-building the pinned python+PyYAML env for each probe script.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -15,16 +18,31 @@ jobs:
         with:
           python-version: '3.12'
 
+      # ubuntu-latest no longer exposes `conda` on PATH (engine guard tests
+      # execute metadata/scenario rules in their declared conda env). Install
+      # checksum-pinned Miniforge and add only condabin/ to PATH so `conda` is
+      # found by tests and oxo-flow while `python3` stays system Python.
+      - name: Install Miniforge (conda backend for declared rule environments)
+        run: |
+          curl -fL --retry 3 -o miniforge.sh \
+            https://github.com/conda-forge/miniforge/releases/download/24.11.3-0/Miniforge3-24.11.3-0-Linux-x86_64.sh
+          echo "2e1ad2188fe69fcdd522c2b20c08c800a5c7411b775eca768318b1540ed32e53  miniforge.sh" | sha256sum -c -
+          bash miniforge.sh -b -p "$HOME/miniforge3"
+          echo "$HOME/miniforge3/condabin" >> "$GITHUB_PATH"
+          "$HOME/miniforge3/condabin/conda" --version
+
       - name: Install test-runtime Python dependencies in a pinned venv (render_scenario, datavzrd spells, sorting, population DB, vembrane filter)
+        # Unit tests import render_scenario.py, datavzrd.py and vembrane directly
+        # on `python3` (run.sh uses `python3 -I`, which ignores user site but
+        # keeps venv site-packages). Rule shells still run in their declared
+        # conda envs through `conda` from Miniforge condabin (no python3 in
+        # condabin, so prepending venv/bin leaves `conda` reachable).
         # Pins follow the rule environments:
         #   vembrane==2.6.0  <- envs/vembrane.yaml bioconda::vembrane=2.6 (PyPI has 2.6.0)
         #   cyvcf2==0.31.1   <- vembrane 2.6 conda closure requires >=0.31.1,<0.32
         #   pyarrow==22.0.0  <- vembrane 2.6.0 requires pyarrow>=22.0.0 (min pin)
         #   pysam==0.24.0    <- envs/pystats.yaml bioconda::pysam=0.24
         #   pandas==2.3.3, numpy==2.3.5, yte==1.9.5 <- envs/datavzrd.yaml
-        # A dedicated venv (added to PATH via GITHUB_PATH) is used because
-        # run.sh invokes `python3 -I`, which ignores user site-packages; the
-        # venv's site-packages are still used in isolated mode (verified).
         run: |
           python3 -m venv /tmp/varlo-test-venv
           export PATH="/tmp/varlo-test-venv/bin:$PATH"
@@ -37,8 +55,10 @@ jobs:
           /tmp/varlo-test-venv/bin/vembrane --version
           test "$(command -v python3)" = "/tmp/varlo-test-venv/bin/python3"
           test "$(command -v vembrane)" = "/tmp/varlo-test-venv/bin/vembrane"
+          test -x "$(command -v conda)"
           command -v python3
           command -v vembrane
+          command -v conda
 
       - name: Install oxo-flow (pinned release v0.35.0, the engine used for the v6.13.1 port refresh; floating latest removed for determinism, upstream releases would otherwise break the gate without warning)
         run: |
@@ -50,13 +70,29 @@ jobs:
 
       - name: Validate, lint, dry-run
         run: |
-          ./test/run.sh 2>&1 | tee /tmp/varlo-test-run.log
-          # CI installs all optional runtime test dependencies above; fail if
-          # any dependency-gated check still reported a skip.
-          if grep -E '^skip:|skipped "pandas unavailable' /tmp/varlo-test-run.log; then
-            echo "unexpected dependency skip in CI test run" >&2
-            exit 1
-          fi
+          set -euo pipefail
+          # Self-test the CI run guard with failing stand-ins: a script that
+          # fails without printing any skip line, a script with a unittest
+          # skip, and a script with a script-level skip must all be rejected.
+          guard_tmp=$(mktemp -d)
+          trap 'rm -rf "$guard_tmp"' EXIT
+          printf '#!/usr/bin/env bash\necho "Error: boom" >&2\nexit 1\n' > "$guard_tmp/fail.sh"
+          printf '#!/usr/bin/env bash\necho "t1 ... skipped \"reason\""\necho "OK (skipped=1)"\necho PASS\n' > "$guard_tmp/uskip.sh"
+          printf '#!/usr/bin/env bash\necho "skip: dep missing; check not run"\necho PASS\n' > "$guard_tmp/skip.sh"
+          printf '#!/usr/bin/env bash\necho PASS\n' > "$guard_tmp/ok.sh"
+          chmod +x "$guard_tmp"/*.sh
+          # Positive control: a clean passing stand-in must be accepted.
+          bash test/ci_run_guard.sh "$guard_tmp/ok.sh" "$guard_tmp/ok.log" > /dev/null 2>&1
+          for bad in fail.sh uskip.sh skip.sh; do
+            if bash test/ci_run_guard.sh "$guard_tmp/$bad" "$guard_tmp/$bad.log" > "$guard_tmp/$bad.out" 2>&1; then
+              echo "guard self-test FAILED: $bad was accepted" >&2
+              exit 1
+            fi
+          done
+          rm -rf "$guard_tmp"
+          trap - EXIT
+          echo "guard self-tests passed (non-skip failure, unittest skip, script skip all rejected)"
+          bash test/ci_run_guard.sh ./test/run.sh /tmp/varlo-test-run.log
 
       - name: Verify documented minimum engine v0.17.0 metadata/scenario probe
         run: |

@@ -11,6 +11,7 @@ binary (CI does) as well as newer engines.
 Usage: OXO=/path/to/oxo-flow python3 -I test/test_min_engine.py
 """
 
+import hashlib
 import os
 import pathlib
 import re
@@ -57,6 +58,79 @@ def engine_version():
     return tuple(int(part) for part in match.groups())
 
 
+def stage_declared_envs(repo, env, work_dir, rule_names):
+    """Pre-build the rules' declared conda specs at their content-addressed
+    names under the isolated HOME's ~/.conda/envs (a default conda envs_dir
+    that `conda run -n` searches, independent of CONDA_ENVS_PATH scrubbing)
+    for `--skip-env-setup` runs — never touching real $HOME or host python3."""
+    conda = None
+    for cand in (
+        env.get("CONDA_EXE"), os.environ.get("CONDA_EXE"),
+        shutil.which("conda", path=env.get("PATH")), shutil.which("conda"),
+        "/opt/conda/bin/conda", "/usr/local/bin/conda",
+    ):
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            conda = cand
+            break
+    assert conda, "conda executable not found (required by declared rule conda envs)"
+    env["PATH"] = str(pathlib.Path(conda).parent) + os.pathsep + env.get("PATH", "")
+    env.pop("CONDA_ENVS_PATH", None)
+    envs_root = pathlib.Path(env["HOME"]) / ".conda" / "envs"
+    envs_root.mkdir(parents=True, exist_ok=True)
+    env.setdefault("CONDA_REMOTE_CONNECT_TIMEOUT_SECS", "30")
+    env.setdefault("CONDA_REMOTE_READ_TIMEOUT_SECS", "120")
+    env.setdefault("CONDA_REMOTE_MAX_RETRIES", "3")
+
+    specs = []
+    for path in sorted((repo / "modules").glob("*.oxoflow")):
+        for block in re.split(r"(?m)^\[\[rules\]\]\s*$", path.read_text())[1:]:
+            m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', block)
+            if not m or m.group(1) not in rule_names:
+                continue
+            in_env = False
+            for line in block.splitlines():
+                s = line.strip()
+                if s.startswith("["):
+                    in_env = s == "[rules.environment]"
+                    continue
+                if in_env:
+                    cm = re.match(r'^conda\s*=\s*"([^"]+)"', s)
+                    if cm and cm.group(1) not in specs:
+                        specs.append(cm.group(1))
+    assert specs, f"no conda environment declared for rules {rule_names}"
+
+    for rel in specs:
+        spec_path = repo / rel
+        assert spec_path.is_file(), f"missing conda spec {rel}"
+        stem = ""
+        for raw in spec_path.read_text().splitlines():
+            if raw and not raw[0].isspace() and re.match(r"^name\s*:", raw):
+                stem = raw.split(":", 1)[1].strip().strip("\"'").strip()
+                break
+        stem = stem or spec_path.stem
+        hash8 = hashlib.sha256(spec_path.read_bytes()).hexdigest()[:8]
+        full_name = f"{stem}-{hash8}"
+        if not (envs_root / full_name / "conda-meta").is_dir():
+            last = None
+            for _ in range(2):
+                last = subprocess.run(
+                    [conda, "env", "create", "-y", "-p", str(envs_root / full_name), "-f", str(spec_path)],
+                    cwd=str(repo), env=env, capture_output=True, text=True, timeout=900,
+                )
+                if last.returncode == 0:
+                    break
+            assert last.returncode == 0, (
+                f"conda env create failed for {rel} ({full_name}):\n"
+                + last.stdout + "\n" + last.stderr
+            )
+        py = envs_root / full_name / "bin" / "python3"
+        probe = subprocess.run(
+            [str(py), "-c", "import yaml; print(yaml.__version__)"],
+            env=env, capture_output=True, text=True,
+        )
+        assert probe.returncode == 0, f"{full_name} lacks PyYAML: {probe.stderr}"
+
+
 def main():
     version = engine_version()
     if version < MIN_VERSION:
@@ -71,6 +145,7 @@ def main():
         home = tmp / "home"
         (home / "tmp").mkdir(parents=True)
         env = dict(os.environ, HOME=str(home), TMPDIR=str(home / "tmp"))
+        stage_declared_envs(repo, env, tmp, ("render_scenario", "validate_metadata"))
 
         def run_target(*overrides):
             cmd = [

@@ -1,0 +1,15 @@
+# Minimal Python 3 + PyYAML environment for the metadata/scenario preflight
+# rules (metadata::validate_metadata runs stdlib-only validate_metadata.py;
+# calling::render_scenario runs render_scenario.py, whose scenario YAML
+# validation imports yaml). Declaring it via [rules.environment] avoids any
+# dependency on the host system python3 / python3-yaml. Exact version pins
+# (python 3.12.16, pyyaml 6.0.5) match the repo's other Python environments
+# (envs/pystats.yaml python=3.12, envs/datavzrd.yaml python=3.12.16 +
+# pyyaml=6.0.5) and solve on both linux-64 and osx-arm64.
+name: python
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - conda-forge::python=3.12.16
+  - conda-forge::pyyaml=6.0.5
