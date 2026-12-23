@@ -32,7 +32,7 @@ jobs:
             "PyYAML==6.0.3" "yte==1.9.5" "numpy==2.3.5" "pandas==2.3.3" "pysam==0.24.0" \
             "pyarrow==22.0.0" "cyvcf2==0.31.1" "vembrane==2.6.0"
           echo "/tmp/varlo-test-venv/bin" >> "$GITHUB_PATH"
-          /tmp/varlo-test-venv/bin/python -c "import yaml, yte, numpy, pandas, pysam; print('deps OK', 'PyYAML', yaml.__version__, 'yte', yte.__version__, 'numpy', numpy.__version__, 'pandas', pandas.__version__, 'pysam', pysam.__version__)"
+          /tmp/varlo-test-venv/bin/python -c "import yaml, yte, numpy, pandas, pysam, importlib.metadata as m; print('deps OK', 'PyYAML', yaml.__version__, 'yte', m.version('yte'), 'numpy', numpy.__version__, 'pandas', pandas.__version__, 'pysam', pysam.__version__)"
           /tmp/varlo-test-venv/bin/vembrane --version
           command -v python3
           command -v vembrane
