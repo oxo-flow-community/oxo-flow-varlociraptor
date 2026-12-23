@@ -53,7 +53,9 @@ name = "calling"
 # generated and custom scenarios are checked by scripts/render_scenario.py
 # (conservative preflight: sample keys, default six events, schema/formulas/
 # universes/inheritance/ploidy/duplicate keys, purity 0..1; PyYAML;
-# Varlociraptor remains canonical parser). The renderer script
+# Varlociraptor remains canonical parser). Runs in the pinned conda
+# environment envs/python.yaml (python + PyYAML), never host python3. The
+# renderer script
 # is a declared input; the optional custom scenario is added through
 # expand_inputs (zero inputs when scenario_file is empty, so no empty input
 # path is declared and lint W020/W031 stay clean; the engine logs a zero-input
@@ -81,6 +83,9 @@ log = "logs/scenarios/{config.group_name}.log"
 
 [rules.envvars]
 OXO_SCENARIO_FILE = "{config.scenario_file}"
+
+[rules.environment]
+conda = "envs/python.yaml"
 
 # ---- upstream rule: varlociraptor_alignment_properties ---------------------
 [[rules]]

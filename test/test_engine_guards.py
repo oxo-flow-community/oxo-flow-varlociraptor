@@ -17,9 +17,11 @@ repository, so no repository results/checkpoint are touched:
 Usage: OXO=/path/to/oxo-flow python3 -I test/test_engine_guards.py
 """
 
+import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +29,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OXO = os.environ.get("OXO") or shutil.which("oxo-flow") or "oxo-flow"
+ENV_PYTHON = None
 
 CUSTOM_SCENARIO = """# custom scenario
 samples:
@@ -97,6 +100,95 @@ def engine_env(home):
     tmp = home / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     return dict(os.environ, HOME=str(home), TMPDIR=str(tmp))
+
+
+def find_conda(env):
+    for cand in (
+        env.get("CONDA_EXE"), os.environ.get("CONDA_EXE"),
+        shutil.which("conda", path=env.get("PATH")), shutil.which("conda"),
+        "/opt/conda/bin/conda", "/usr/local/bin/conda",
+    ):
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    raise AssertionError("conda executable not found (required by declared rule conda envs)")
+
+
+def rule_conda_specs(repo, rule_names):
+    specs = []
+    for path in sorted((repo / "modules").glob("*.oxoflow")):
+        text = path.read_text()
+        for block in re.split(r"(?m)^\[\[rules\]\]\s*$", text)[1:]:
+            m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', block)
+            if not m or m.group(1) not in rule_names:
+                continue
+            in_env = False
+            for line in block.splitlines():
+                s = line.strip()
+                if s.startswith("["):
+                    in_env = s == "[rules.environment]"
+                    continue
+                if in_env:
+                    cm = re.match(r'^conda\s*=\s*"([^"]+)"', s)
+                    if cm and cm.group(1) not in specs:
+                        specs.append(cm.group(1))
+    return specs
+
+
+def conda_hashed_name(spec_path):
+    name = ""
+    for raw in spec_path.read_text().splitlines():
+        if raw and not raw[0].isspace() and re.match(r"^name\s*:", raw):
+            name = raw.split(":", 1)[1].strip().strip("\"'").strip()
+            break
+    stem = name or spec_path.stem
+    hash8 = hashlib.sha256(spec_path.read_bytes()).hexdigest()[:8]
+    return f"{stem}-{hash8}"
+
+
+def stage_declared_envs(repo, env, work_dir, rule_names):
+    """Build the rules' declared conda specs once at their content-addressed
+    names under the isolated HOME's ~/.conda/envs (a default conda envs_dir
+    that `conda run -n` searches; never touches real $HOME or shared envs, and
+    does not rely on CONDA_ENVS_PATH surviving the engine's env scrubber)."""
+    conda = find_conda(env)
+    env["PATH"] = str(pathlib.Path(conda).parent) + os.pathsep + env.get("PATH", "")
+    env.pop("CONDA_ENVS_PATH", None)
+    envs_root = pathlib.Path(env["HOME"]) / ".conda" / "envs"
+    envs_root.mkdir(parents=True, exist_ok=True)
+    env.setdefault("CONDA_REMOTE_CONNECT_TIMEOUT_SECS", "30")
+    env.setdefault("CONDA_REMOTE_READ_TIMEOUT_SECS", "120")
+    env.setdefault("CONDA_REMOTE_MAX_RETRIES", "3")
+
+    specs = rule_conda_specs(repo, rule_names)
+    assert specs, f"no conda environment declared for rules {rule_names}"
+    built = []
+    for rel in specs:
+        spec_path = repo / rel
+        assert spec_path.is_file(), f"missing conda spec {rel}"
+        full_name = conda_hashed_name(spec_path)
+        prefix = envs_root / full_name
+        if not (prefix / "conda-meta").is_dir():
+            last = None
+            for _ in range(2):
+                last = subprocess.run(
+                    [conda, "env", "create", "-y", "-p", str(prefix), "-f", str(spec_path)],
+                    cwd=str(repo), env=env, capture_output=True, text=True, timeout=900,
+                )
+                if last.returncode == 0:
+                    break
+            assert last.returncode == 0, (
+                f"conda env create failed for {rel} ({full_name}):\n"
+                + last.stdout + "\n" + last.stderr
+            )
+        py = prefix / "bin" / "python3"
+        assert py.is_file(), f"{full_name} has no bin/python3"
+        probe = subprocess.run(
+            [str(py), "-c", "import sys, yaml; print(sys.version.split()[0], yaml.__version__)"],
+            env=env, capture_output=True, text=True,
+        )
+        assert probe.returncode == 0, f"{full_name} python3 lacks PyYAML: {probe.stderr}"
+        built.append((full_name, py, probe.stdout.strip()))
+    return built
 
 
 def run_target(repo, env, *overrides):
@@ -177,8 +269,12 @@ def check_invalidation(repo, env):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     text = scenario.read_text()
     assert '  "123":\n' in text, text
-    import yaml
-    parsed = yaml.safe_load(text)
+    # Parse via the staged rule env's python3 (proves PyYAML is in the env,
+    # not borrowed from host python3).
+    parsed = json.loads(subprocess.run(
+        [str(ENV_PYTHON), "-c", "import sys, yaml, json; json.dump(yaml.safe_load(sys.stdin), sys.stdout)"],
+        input=text, capture_output=True, text=True, check=True,
+    ).stdout)
     assert set(parsed["samples"]) == {"123", "normal"}, parsed["samples"]
     assert all(isinstance(key, str) for key in parsed["samples"])
 
@@ -402,12 +498,51 @@ def check_fail_closed(repo, env):
     print("  fail-closed: spaces/quotes/bad enum/bad purity/bad population alias rejected before render")
 
 
+def check_host_python_never_used(repo, env, tmp):
+    """Executed proof: rules run in their declared conda env, not host python3.
+
+    A poison `python3`/`python` first on host PATH fails with exit 97 and
+    touches a marker file if invoked. Both rules must still succeed via
+    `conda run` ($CONDA_PREFIX/bin/python3), leaving the marker untouched.
+    """
+    poison_bin = pathlib.Path(tmp) / "poison-host-bin"
+    poison_bin.mkdir(parents=True, exist_ok=True)
+    marker = pathlib.Path(tmp) / "host-python-invoked.txt"
+    for name in ("python3", "python"):
+        p = poison_bin / name
+        p.write_text(f"#!/bin/sh\necho called >> '{marker}'\necho 'host python3 must not be used' >&2\nexit 97\n")
+        p.chmod(0o755)
+    penv = dict(env, PATH=str(poison_bin) + os.pathsep + env.get("PATH", ""))
+    which = subprocess.run(
+        ["bash", "-c", "command -v python3"], env=penv, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert which == str(poison_bin / "python3"), which
+
+    clean_work(repo)
+    proc = run_target(repo, penv)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not marker.exists(), "a rule invoked host python3 instead of its conda env python3"
+    scenario = repo / "results" / "scenarios" / "SRR702070_group.yaml"
+    assert scenario.is_file() and "  tumor:\n" in scenario.read_text()
+    assert (repo / "results" / "metadata-validation.json").is_file()
+    clean_work(repo)
+    print("  host-python isolation: poison host python3 never invoked; rules ran in declared conda env")
+
+
 def main():
+    global ENV_PYTHON
     with tempfile.TemporaryDirectory(prefix="engine-guards-") as tmp_name:
         tmp = pathlib.Path(tmp_name)
         repo = tmp / "repo"
         copy_repo(repo)
         env = engine_env(tmp / "home")
+        built = stage_declared_envs(
+            repo, env, tmp, ("render_scenario", "validate_metadata")
+        )
+        ENV_PYTHON = built[0][1]
+        print("  staged rule conda envs: " + ", ".join(f"{n} ({v})" for n, _, v in built))
+        check_host_python_never_used(repo, env, tmp)
+        clean_work(repo)
         check_lint_and_plan(repo, env)
         check_invalidation(repo, env)
         check_fail_closed(repo, env)
