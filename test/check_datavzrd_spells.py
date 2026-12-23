@@ -2,8 +2,9 @@
 """Check local datavzrd spell resolution in scripts/datavzrd.py.
 
 The rewrite helpers need yaml/yte/pandas from the datavzrd rule environment;
-when those are absent (the CI runner), the check skips after a message, like
-check_candidate_filter.py does for vembrane. test/run.sh still asserts the
+when those are absent on a local host, the check skips after a message, like
+check_candidate_filter.py does for vembrane. CI installs pinned pandas, yte
+and PyYAML and fails on any skip line, and test/run.sh still asserts the
 config key and --spells-dir wiring through oxo-flow debug/dry-run.
 """
 

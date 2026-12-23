@@ -5,9 +5,10 @@ The fixture is the upstream .test/config-default-candidate-filter/calls.vcf
 (snakemake-workflows/dna-seq-varlociraptor, MIT). The expression is read from
 main.oxoflow so this test follows the configured default rather than a copy.
 
-vembrane is only installed in the tool environments, not in the CI runner, so
-the execution check is skipped when it is not on PATH; the acceptance test
-still asserts the filter expression in the expanded rule commands.
+CI installs pinned vembrane (envs/vembrane.yaml's bioconda::vembrane=2.6) and
+fails on any skip line, so the filter executes on CI. On a local host without
+vembrane the check skips with a message; the acceptance test still asserts
+the filter expression in the expanded rule commands.
 """
 
 import shutil

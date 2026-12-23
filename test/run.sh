@@ -742,8 +742,8 @@ grep -qF 'bcftools index -f ' /tmp/oxo-debug-$$.txt \
 echo "  VEP overwrite+pipefail, bcftools index -f, multiqc --force, datavzrd overwrite-output"
 
 echo "==> candidate filter semantics (vembrane when available)"
-# Executes the configured expression on the upstream HIGH/MODERATE/LOW fixture;
-# the script reports a skip when vembrane is not installed (CI runner).
+# Executes the configured expression on the upstream HIGH/MODERATE/LOW fixture.
+# CI installs vembrane (and fails on skips); a local host without vembrane skips.
 python3 -I test/check_candidate_filter.py
 
 echo "PASS"

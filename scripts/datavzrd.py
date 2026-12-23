@@ -52,9 +52,12 @@ import yaml
 from yte import process_yaml
 
 try:
-    from report_variables import prepare_variables_document
+    from report_variables import prepare_variables_document, render_variables_document
 except ImportError:  # pragma: no cover - imported as scripts.datavzrd
-    from scripts.report_variables import prepare_variables_document
+    from scripts.report_variables import (
+        prepare_variables_document,
+        render_variables_document,
+    )
 
 DATA_FRAME_KEYS = {"samples", "group_annotations", "labels"}
 
@@ -284,7 +287,10 @@ def main():
     with open(args.variables) as f:
         raw_variables = json.load(f)
     try:
-        raw_variables = prepare_variables_document(raw_variables, metadata or None)
+        if metadata:
+            raw_variables = render_variables_document(raw_variables, metadata)
+        else:
+            raw_variables = prepare_variables_document(raw_variables)
     except ValueError as exc:
         raise SystemExit(f"datavzrd.py: {exc}") from None
     variables = rebuild_variables(raw_variables)
