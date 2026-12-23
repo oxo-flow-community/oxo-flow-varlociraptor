@@ -14,6 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       # ubuntu-latest no longer exposes `conda` on PATH (engine guard tests
       # execute metadata/scenario rules in their declared conda env). Install
       # checksum-pinned Miniforge and add only condabin/ to PATH so `conda` is
@@ -27,20 +31,34 @@ jobs:
           echo "$HOME/miniforge3/condabin" >> "$GITHUB_PATH"
           "$HOME/miniforge3/condabin/conda" --version
 
-      # Workflow rules run python3 inside declared conda environments
-      # (envs/python.yaml for metadata::validate_metadata and
-      # calling::render_scenario). PyYAML on the CI host python3 is needed
-      # only by the unit tests, which import render_scenario.py and yaml
-      # directly on the interpreter running test/run.sh.
-      - name: Ensure test-runner Python 3 has PyYAML (unit tests import render_scenario.py and yaml)
+      - name: Install test-runtime Python dependencies in a pinned venv (render_scenario, datavzrd spells, sorting, population DB, vembrane filter)
+        # Unit tests import render_scenario.py, datavzrd.py and vembrane directly
+        # on `python3` (run.sh uses `python3 -I`, which ignores user site but
+        # keeps venv site-packages). Rule shells still run in their declared
+        # conda envs through `conda` from Miniforge condabin (no python3 in
+        # condabin, so prepending venv/bin leaves `conda` reachable).
+        # Pins follow the rule environments:
+        #   vembrane==2.6.0  <- envs/vembrane.yaml bioconda::vembrane=2.6 (PyPI has 2.6.0)
+        #   cyvcf2==0.31.1   <- vembrane 2.6 conda closure requires >=0.31.1,<0.32
+        #   pyarrow==22.0.0  <- vembrane 2.6.0 requires pyarrow>=22.0.0 (min pin)
+        #   pysam==0.24.0    <- envs/pystats.yaml bioconda::pysam=0.24
+        #   pandas==2.3.3, numpy==2.3.5, yte==1.9.5 <- envs/datavzrd.yaml
         run: |
-          python3 --version
-          python3 -c 'import yaml' 2>/dev/null || {
-            sudo apt-get update
-            sudo apt-get install -y python3-yaml
-          }
-          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --break-system-packages pyyaml
-          python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
+          python3 -m venv /tmp/varlo-test-venv
+          export PATH="/tmp/varlo-test-venv/bin:$PATH"
+          /tmp/varlo-test-venv/bin/python -m pip install --disable-pip-version-check --upgrade pip
+          /tmp/varlo-test-venv/bin/python -m pip install --disable-pip-version-check \
+            "PyYAML==6.0.3" "yte==1.9.5" "numpy==2.3.5" "pandas==2.3.3" "pysam==0.24.0" \
+            "pyarrow==22.0.0" "cyvcf2==0.31.1" "vembrane==2.6.0"
+          echo "/tmp/varlo-test-venv/bin" >> "$GITHUB_PATH"
+          /tmp/varlo-test-venv/bin/python -c "import yaml, yte, numpy, pandas, pysam, importlib.metadata as m; print('deps OK', 'PyYAML', yaml.__version__, 'yte', m.version('yte'), 'numpy', numpy.__version__, 'pandas', pandas.__version__, 'pysam', pysam.__version__)"
+          /tmp/varlo-test-venv/bin/vembrane --version
+          test "$(command -v python3)" = "/tmp/varlo-test-venv/bin/python3"
+          test "$(command -v vembrane)" = "/tmp/varlo-test-venv/bin/vembrane"
+          test -x "$(command -v conda)"
+          command -v python3
+          command -v vembrane
+          command -v conda
 
       - name: Install oxo-flow (pinned release v0.35.0, the engine used for the v6.13.1 port refresh; floating latest removed for determinism, upstream releases would otherwise break the gate without warning)
         run: |
@@ -51,7 +69,30 @@ jobs:
           oxo-flow --version
 
       - name: Validate, lint, dry-run
-        run: ./test/run.sh
+        run: |
+          set -euo pipefail
+          # Self-test the CI run guard with failing stand-ins: a script that
+          # fails without printing any skip line, a script with a unittest
+          # skip, and a script with a script-level skip must all be rejected.
+          guard_tmp=$(mktemp -d)
+          trap 'rm -rf "$guard_tmp"' EXIT
+          printf '#!/usr/bin/env bash\necho "Error: boom" >&2\nexit 1\n' > "$guard_tmp/fail.sh"
+          printf '#!/usr/bin/env bash\necho "t1 ... skipped \"reason\""\necho "OK (skipped=1)"\necho PASS\n' > "$guard_tmp/uskip.sh"
+          printf '#!/usr/bin/env bash\necho "skip: dep missing; check not run"\necho PASS\n' > "$guard_tmp/skip.sh"
+          printf '#!/usr/bin/env bash\necho PASS\n' > "$guard_tmp/ok.sh"
+          chmod +x "$guard_tmp"/*.sh
+          # Positive control: a clean passing stand-in must be accepted.
+          bash test/ci_run_guard.sh "$guard_tmp/ok.sh" "$guard_tmp/ok.log" > /dev/null 2>&1
+          for bad in fail.sh uskip.sh skip.sh; do
+            if bash test/ci_run_guard.sh "$guard_tmp/$bad" "$guard_tmp/$bad.log" > "$guard_tmp/$bad.out" 2>&1; then
+              echo "guard self-test FAILED: $bad was accepted" >&2
+              exit 1
+            fi
+          done
+          rm -rf "$guard_tmp"
+          trap - EXIT
+          echo "guard self-tests passed (non-skip failure, unittest skip, script skip all rejected)"
+          bash test/ci_run_guard.sh ./test/run.sh /tmp/varlo-test-run.log
 
       - name: Verify documented minimum engine v0.17.0 metadata/scenario probe
         run: |
