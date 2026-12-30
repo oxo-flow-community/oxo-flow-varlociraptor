@@ -4,7 +4,8 @@
 The test copies this file into a temporary bin directory under the tool names
 the hardened rule shells invoke (bcftools, samtools, bwa, vembrane, fgbio,
 rust-script, somalier, python, varlociraptor, fastqc, multiqc, arriba, STAR,
-annotate_exon_numbers.sh, convert_fusions_to_vcf.sh, bamToBed, vcf2maf.pl).
+rbt, gatk, annotate_exon_numbers.sh, convert_fusions_to_vcf.sh, bamToBed,
+vcf2maf.pl).
 
 Behaviour is controlled by environment variables understood by every tool:
 
@@ -351,15 +352,18 @@ def samtools(args):
         tmp = parse_option(rest, "-T")
         pos = positional(rest, options_with_value=("-o", "-T", "-m", "-@", "--threads", "--output-fmt"))
         inp = pos[0] if pos else None
-        if not inp:
-            die("sort missing input")
         if EMPTY:
             content = ""
         elif MALFORMED:
             content = "BROKEN\n"
-        else:
+        elif inp:
             raw = read_text(inp)
-            content = f"#SORT prefix={tmp or ''} rows={len(data_lines(inp))}\n" + raw
+            rows = len(data_lines(inp))
+            content = f"#SORT prefix={tmp or ''} rows={rows}\n" + raw
+        else:
+            raw = sys.stdin.read()
+            rows = len([l for l in raw.splitlines() if l.strip() and not l.startswith("@")])
+            content = f"#SORT prefix={tmp or ''} rows={rows}\n" + raw
         if out:
             write_text(out, content)
         else:
@@ -986,6 +990,45 @@ def bam_to_bed(args):
     return 0
 
 
+def rbt(args):
+    if len(args) < 4 or args[0] != "collapse-reads-to-fragments" or args[1] != "bam":
+        die("expected collapse-reads-to-fragments bam")
+    if len(args) < 7:
+        die("rbt needs input and four outputs")
+    inp = args[2]
+    outs = args[3:7]
+    rows = len(data_lines(inp)) if os.path.exists(inp) else 0
+    if EMPTY:
+        return 0
+    if MALFORMED:
+        for out in outs:
+            write_text(out, "BROKEN\n")
+        return 0
+    write_text(outs[0], f"@read1\nACGT\n+\nIIII\nfragments={rows}\n")
+    write_text(outs[1], f"@read2\nACGT\n+\nIIII\nfragments={rows}\n")
+    write_text(outs[2], f"@read3\nACGT\n+\nIIII\nfragments={rows}\n")
+    write_text(outs[3], f"RBT\tinput={os.path.basename(inp)}\tfragments={rows}\n")
+    return 0
+
+
+def gatk(args):
+    out = parse_option(args, "--output")
+    if not out:
+        die("gatk missing --output")
+    if EMPTY:
+        return 0
+    if MALFORMED:
+        write_text(out, "BROKEN\n")
+        return 0
+    if "BaseRecalibratorSpark" in args:
+        write_text(out, "GATK\tmode=BaseRecalibratorSpark\tbqsr=1\n")
+    elif "ApplyBQSR" in args:
+        write_text(out, "GATK\tmode=ApplyBQSR\n")
+    else:
+        die("unsupported gatk tool")
+    return 0
+
+
 DISPATCH = {
     "bcftools": bcftools,
     "samtools": samtools,
@@ -1000,6 +1043,8 @@ DISPATCH = {
     "multiqc": multiqc,
     "arriba": arriba,
     "STAR": star,
+    "rbt": rbt,
+    "gatk": gatk,
     "vcf2maf.pl": vcf2maf,
     "annotate_exon_numbers.sh": annotate_exon_numbers,
     "convert_fusions_to_vcf.sh": convert_fusions,

@@ -44,7 +44,7 @@ STUB_SOURCE = (ROOT / "test" / "gated_shell_stub.py").read_text()
 STUB_TOOLS = [
     "bcftools", "samtools", "bwa", "vembrane", "fgbio", "rust-script",
     "somalier", "python", "varlociraptor", "fastqc", "multiqc", "arriba",
-    "STAR", "vcf2maf.pl", "annotate_exon_numbers.sh",
+    "STAR", "rbt", "gatk", "vcf2maf.pl", "annotate_exon_numbers.sh",
     "convert_fusions_to_vcf.sh", "bamToBed",
 ]
 
@@ -635,6 +635,74 @@ class GatedShellTest(unittest.TestCase):
         self.assertNotEqual(r.proc.returncode, 0)
         self.h.assert_clean(self, r, "star_align empty")
 
+    def test_strict_consensus_calc_map_sort_recal(self):
+        for rule in ("calc_consensus_reads", "calc_consensus_reads_primers"):
+            res = self.h.run("consensus.oxoflow", rule, stale=True)
+            self.assertEqual(res.proc.returncode, 0, f"{rule}: {res.proc.stderr}")
+            for p in res.outputs:
+                self.assertTrue(p.exists(), f"{rule}: missing {p}")
+                self.assertNotIn(SENTINEL, p.read_text(), rule)
+            self.assertIn("fragments=5", res.text(0))
+            self.assertIn("fragments=5", res.text(1))
+            self.assertIn("fragments=5", res.text(2))
+            self.assertIn("RBT\tinput=SRR702070", res.text(3))
+            self.assertIn("fragments=5", res.text(3))
+            self.h.assert_clean(self, res, rule)
+            r = self.h.run("consensus.oxoflow", rule, env_extra={"STUB_FAIL": "1"})
+            self.assertNotEqual(r.proc.returncode, 0)
+            for p in r.outputs:
+                self.assertFalse(p.exists(), f"{rule}: output left after failure {p}")
+            self.h.assert_clean(self, r, f"{rule} fail")
+
+        for rule in ("map_consensus_reads_pe", "map_consensus_reads_se"):
+            res = self.h.run("consensus.oxoflow", rule, stale=True)
+            self.assertEqual(res.proc.returncode, 0, f"{rule}: {res.proc.stderr}")
+            self.assertIn("rows=2", res.text(0))
+            self.assertIn("bwa mem -t 8 -C -R", res.argvlog)
+            self.assertIn("samtools sort --threads 7 -T " + str(res.scratch), res.argvlog)
+            self.assertNotIn(SENTINEL, res.text(0))
+            self.h.assert_clean(self, res, rule)
+            r = self.h.run("consensus.oxoflow", rule, env_extra={"STUB_EMPTY": "1"})
+            self.assertNotEqual(r.proc.returncode, 0)
+            self.assertFalse(r.outputs[0].exists())
+            self.h.assert_clean(self, r, f"{rule} empty")
+
+        res = self.h.run("consensus.oxoflow", "sort_consensus_reads", stale=True)
+        self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
+        self.assertIn("#SORT prefix=" + str(res.scratch), res.text(0))
+        self.assertIn("rows=5", res.text(0))
+        self.assertIn("samtools sort --threads 15", res.argvlog)
+        self.assertNotIn(SENTINEL, res.text(0))
+        self.h.assert_clean(self, res, "sort_consensus")
+        r = self.h.run("consensus.oxoflow", "sort_consensus_reads", env_extra={"STUB_EMPTY": "1"})
+        self.assertNotEqual(r.proc.returncode, 0)
+        self.assertFalse(r.outputs[0].exists())
+        self.h.assert_clean(self, r, "sort_consensus empty")
+
+        res = self.h.run("consensus.oxoflow", "recalibrate_base_qualities_consensus", stale=True)
+        self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
+        self.assertIn("mode=BaseRecalibratorSpark", res.text(0))
+        self.assertNotIn(SENTINEL, res.text(0))
+        self.h.assert_clean(self, res, "consensus recal")
+        r = self.h.run(
+            "consensus.oxoflow", "recalibrate_base_qualities_consensus",
+            env_extra={"STUB_EMPTY": "1"},
+        )
+        self.assertNotEqual(r.proc.returncode, 0)
+        self.assertFalse(r.outputs[0].exists())
+        self.h.assert_clean(self, r, "consensus recal empty")
+
+        res = self.h.run("consensus.oxoflow", "apply_bqsr_consensus", stale=True)
+        self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
+        self.assertIn("mode=ApplyBQSR", res.text(0))
+        self.assertNotIn(SENTINEL, res.text(0))
+        self.h.assert_clean(self, res, "consensus apply")
+        r = self.h.run("consensus.oxoflow", "apply_bqsr_consensus", env_extra={"STUB_FAIL": "1"})
+        self.assertNotEqual(r.proc.returncode, 0)
+        for p in r.outputs:
+            self.assertFalse(p.exists(), f"apply_bqsr_consensus: output left {p}")
+        self.h.assert_clean(self, r, "consensus apply fail")
+
     def test_strict_merge_consensus_primer_sort_scratch(self):
         res = self.h.run("consensus.oxoflow", "merge_consensus_reads", stale=True)
         self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
@@ -670,6 +738,34 @@ class GatedShellTest(unittest.TestCase):
                 input_overrides={0: BED_ROWS},
                 env_extra={"STUB_EMPTY": "1"},
             )
+            self.assertNotEqual(r.proc.returncode, 0)
+            self.assertFalse(r.outputs[0].exists())
+            self.h.assert_clean(self, r, f"{rule} empty")
+
+    def test_strict_primer_filter_and_regions(self):
+        for rule, expected_filter in (
+            ("filter_unmapped_primers", "filter=4"),
+            ("filter_unmapped_primers_paired", "filter=12"),
+        ):
+            res = self.h.run("primers.oxoflow", rule, stale=True)
+            self.assertEqual(res.proc.returncode, 0, f"{rule}: {res.proc.stderr}")
+            self.assertIn("BAM\trows=5\t" + expected_filter, res.text(0))
+            self.assertNotIn(SENTINEL, res.text(0))
+            self.h.assert_clean(self, res, rule)
+            r = self.h.run("primers.oxoflow", rule, env_extra={"STUB_EMPTY": "1"})
+            self.assertNotEqual(r.proc.returncode, 0)
+            self.assertFalse(r.outputs[0].exists())
+            self.h.assert_clean(self, r, f"{rule} empty")
+
+        for rule in ("build_primer_regions", "build_primer_regions_paired"):
+            res = self.h.run("primers.oxoflow", rule, stale=True)
+            self.assertEqual(res.proc.returncode, 0, f"{rule}: {res.proc.stderr}")
+            txt = res.text(0)
+            self.assertIn("primer\tstart\tend", txt)
+            self.assertIn("1 rows", txt)
+            self.assertNotIn(SENTINEL, txt)
+            self.h.assert_clean(self, res, rule)
+            r = self.h.run("primers.oxoflow", rule, env_extra={"STUB_EMPTY": "1"})
             self.assertNotEqual(r.proc.returncode, 0)
             self.assertFalse(r.outputs[0].exists())
             self.h.assert_clean(self, r, f"{rule} empty")
