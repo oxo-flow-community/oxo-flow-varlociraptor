@@ -33,6 +33,9 @@
 #   * star_index outputs a directory upstream; the port writes a marker file
 #     (resources/star_genome/.genome_complete) after a successful run, and
 #     star_align consumes the marker (port convention, cf. ref::get_vep_cache).
+#     The shell clears the rule-scoped STAR genome directory before each run
+#     (with an input-inside-output guard) and validates freshly generated
+#     Genome, SA, SAindex and genomeParameters.txt before touching the marker.
 #   * The tempfile() tmpdirs of the STAR wrappers are represented with
 #     mktemp -d + cleanup; STAR's Log.out etc. land in the tmpdir and are
 #     discarded exactly as upstream.
@@ -70,7 +73,14 @@ for o in "${outs[@]}"; do
 done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
-mkdir -p resources/star_genome
+star_dir=resources/star_genome
+for i in "${ins[@]}"; do
+  case "$i" in
+    "$star_dir"|"$star_dir"/*) echo "refusing to clear STAR genome directory containing input: $i" >&2; exit 1;;
+  esac
+done
+rm -rf "$star_dir"
+mkdir -p "$star_dir"
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-star-index-XXXXXX")
 cleanup() { rm -rf "$tmpdir"; }
 trap cleanup EXIT
@@ -81,6 +91,9 @@ STAR --runThreadN 4 --runMode genomeGenerate \
   --outTmpDir "$tmpdir/STARtmp" \
   --genomeDir resources/star_genome 2> {log}
 test -s resources/star_genome/Genome || { echo "STAR genomeGenerate produced no Genome file" >&2; exit 1; }
+for f in SA SAindex genomeParameters.txt; do
+  test -s "resources/star_genome/$f" || { echo "STAR genomeGenerate missing required index file: $f" >&2; exit 1; }
+done
 touch resources/star_genome/.genome_complete
 test -f resources/star_genome/.genome_complete
 """

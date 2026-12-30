@@ -169,6 +169,64 @@ CASES = [
         1,
         "testcase non-marker output check removed",
     ),
+    (
+        "modules/testcase.oxoflow",
+        'rm -rf "$testcase_dir"\nmkdir -p "$testcase_dir"',
+        'mkdir -p "$testcase_dir"',
+        "testcase output directory is not cleared",
+        1,
+        "testcase stale directory clearing removed",
+    ),
+    (
+        "modules/testcase.oxoflow",
+        "for f in testcase.yaml candidates.vcf ref.fa scenario.yaml {config.sample_alias}.bam; do",
+        "for f in ; do",
+        "testcase expected per-locus output files",
+        1,
+        "testcase expected output file validation removed",
+    ),
+    (
+        "modules/fusion.oxoflow",
+        'rm -rf "$star_dir"\nmkdir -p "$star_dir"',
+        'mkdir -p "$star_dir"',
+        "star_index must clear",
+        1,
+        "star_index stale genome directory clearing removed",
+    ),
+    (
+        "modules/fusion.oxoflow",
+        "for f in SA SAindex genomeParameters.txt; do",
+        "for f in Genome; do",
+        "star_index must validate",
+        1,
+        "star_index required index file validation removed",
+    ),
+    (
+        "modules/consensus.oxoflow",
+        'if ! test -s {output[0]} || ! test -s {output[1]}; then\n'
+        '  rm -f {output[0]} {output[1]}\n'
+        '  echo "GATK ApplyBQSR produced incomplete outputs (non-empty BAM and .bai required)" >&2\n'
+        '  exit 1\n'
+        'fi\n'
+        'test -s {output[0]}\n'
+        'test -s {output[1]}',
+        "test -s {output[0]}",
+        "apply_bqsr_consensus must validate",
+        1,
+        "apply_bqsr_consensus .bai validation removed",
+    ),
+    (
+        "modules/mapping_bwa.oxoflow",
+        'if ! TMPDIR="$tmpdir" bwa index -p resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input}; then\n'
+        '  rm -f {output[0]} {output[1]} {output[2]} {output[3]} {output[4]}\n'
+        '  echo "bwa index failed; removed partial outputs" >&2\n'
+        '  exit 1\n'
+        'fi\n',
+        "TMPDIR=\"$tmpdir\" bwa index -p resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input}\n",
+        "bwa_index must clean partial outputs",
+        1,
+        "bwa_index partial-output cleanup removed",
+    ),
 ]
 
 

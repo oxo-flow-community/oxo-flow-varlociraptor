@@ -615,16 +615,77 @@ class GatedShellTest(unittest.TestCase):
                     self.assertEqual(p.stat().st_size, 0)
             self.h.assert_clean(self, r, f"arriba {mode}")
 
+        # `arriba -h` probe failure branch (not the main command): must stop
+        # before the main arriba call, emit the intended diagnostic, and
+        # leave no outputs (stale outputs are cleared at rule start).
+        r = self.h.run(
+            "fusion.oxoflow", "arriba", cfg_overrides=cfg,
+            env_extra={"STUB_HELP_FAIL": "1"}, stale=True,
+        )
+        self.assertNotEqual(r.proc.returncode, 0)
+        self.assertIn("arriba -h failed", r.proc.stderr)
+        self.assertIn("arriba -h", r.argvlog)
+        self.assertNotIn("arriba -x", r.argvlog)
+        for p in r.outputs:
+            self.assertFalse(p.exists(), f"arriba help-probe failure left output: {p}")
+        self.h.assert_clean(self, r, "arriba help probe failure")
+
+        # Non-numeric Version line must fail the version validation branch
+        # before invoking the main command.
+        r = self.h.run(
+            "fusion.oxoflow", "arriba", cfg_overrides=cfg,
+            env_extra={"STUB_BAD_VERSION": "1"}, stale=True,
+        )
+        self.assertNotEqual(r.proc.returncode, 0)
+        self.assertIn("could not determine Arriba version", r.proc.stderr)
+        self.assertNotIn("arriba -x", r.argvlog)
+        for p in r.outputs:
+            self.assertFalse(p.exists(), f"arriba bad-version failure left output: {p}")
+        self.h.assert_clean(self, r, "arriba bad version")
+
     def test_strict_star_index_and_align(self):
-        res = self.h.run("fusion.oxoflow", "star_index", stale=True)
+        def seed_stale_star(work, cfg, scratch):
+            star_dir = work / "resources" / "star_genome"
+            star_dir.mkdir(parents=True, exist_ok=True)
+            (star_dir / "Genome").write_text("STALE_GENOME\n")
+            (star_dir / "SA").write_text("STALE_SA\n")
+            (star_dir / "stale-only.txt").write_text("STALE_RUN\n")
+
+        res = self.h.run("fusion.oxoflow", "star_index", stale=True, setup=seed_stale_star)
         self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
         self.assertTrue(res.outputs[0].exists())
-        self.assertIn("GENOME\tbases=12", (res.work / "resources" / "star_genome" / "Genome").read_text())
+        star_dir = res.work / "resources" / "star_genome"
+        self.assertIn("GENOME\tbases=12", (star_dir / "Genome").read_text())
+        self.assertNotIn("STALE_GENOME", (star_dir / "Genome").read_text())
+        self.assertIn("SA\tbases=12", (star_dir / "SA").read_text())
+        self.assertTrue((star_dir / "SAindex").is_file())
+        self.assertTrue((star_dir / "genomeParameters.txt").is_file())
+        self.assertFalse((star_dir / "stale-only.txt").exists(), "stale STAR file survived rerun")
         self.h.assert_clean(self, res, "star_index")
-        r = self.h.run("fusion.oxoflow", "star_index", env_extra={"STUB_EMPTY": "1"})
+        # Rerun with stale Genome/SA present and STUB_EMPTY (tool exits 0 but
+        # writes nothing): the directory must be cleared first, so no stale
+        # file can satisfy validation and the marker is never touched.
+        r = self.h.run(
+            "fusion.oxoflow", "star_index",
+            env_extra={"STUB_EMPTY": "1"}, stale=True, setup=seed_stale_star,
+        )
         self.assertNotEqual(r.proc.returncode, 0)
-        self.assertFalse(r.outputs[0].exists(), "STAR marker must not be touched without Genome output")
+        self.assertFalse(r.outputs[0].exists(), "STAR marker must not be touched without freshly generated index")
+        self.assertFalse(
+            (r.work / "resources" / "star_genome" / "Genome").exists(),
+            "stale Genome survived failed rerun",
+        )
         self.h.assert_clean(self, r, "star_index empty")
+        # PARTIAL writes only Genome: required SA/SAindex/genomeParameters
+        # validation must still fail closed without touching the marker.
+        r = self.h.run(
+            "fusion.oxoflow", "star_index",
+            env_extra={"STUB_PARTIAL": "1"}, stale=True, setup=seed_stale_star,
+        )
+        self.assertNotEqual(r.proc.returncode, 0)
+        self.assertFalse(r.outputs[0].exists())
+        self.assertIn("missing required index file", r.proc.stderr)
+        self.h.assert_clean(self, r, "star_index partial")
 
         res = self.h.run("fusion.oxoflow", "star_align", stale=True)
         self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
@@ -695,13 +756,21 @@ class GatedShellTest(unittest.TestCase):
         res = self.h.run("consensus.oxoflow", "apply_bqsr_consensus", stale=True)
         self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
         self.assertIn("mode=ApplyBQSR", res.text(0))
+        self.assertIn("BAI\tmode=ApplyBQSR", res.text(1))
         self.assertNotIn(SENTINEL, res.text(0))
+        self.assertNotIn(SENTINEL, res.text(1))
         self.h.assert_clean(self, res, "consensus apply")
-        r = self.h.run("consensus.oxoflow", "apply_bqsr_consensus", env_extra={"STUB_FAIL": "1"})
-        self.assertNotEqual(r.proc.returncode, 0)
-        for p in r.outputs:
-            self.assertFalse(p.exists(), f"apply_bqsr_consensus: output left {p}")
-        self.h.assert_clean(self, r, "consensus apply fail")
+        for mode in (
+            {"STUB_FAIL": "1"},
+            {"STUB_EMPTY": "1"},
+            {"STUB_NO_BAI": "1"},
+            {"STUB_EMPTY_BAI": "1"},
+        ):
+            r = self.h.run("consensus.oxoflow", "apply_bqsr_consensus", env_extra=mode)
+            self.assertNotEqual(r.proc.returncode, 0, f"apply_bqsr_consensus {mode} should fail")
+            for p in r.outputs:
+                self.assertFalse(p.exists(), f"apply_bqsr_consensus {mode}: output left {p}")
+            self.h.assert_clean(self, r, f"consensus apply {mode}")
 
     def test_strict_merge_consensus_primer_sort_scratch(self):
         res = self.h.run("consensus.oxoflow", "merge_consensus_reads", stale=True)
@@ -805,6 +874,17 @@ class GatedShellTest(unittest.TestCase):
             self.assertFalse(r.outputs[0].exists())
             self.h.assert_clean(self, r, f"map_reads_bwa {mode}")
 
+    def test_bwa_index_failure_cleans_partial_outputs(self):
+        res = self.h.run(
+            "mapping_bwa.oxoflow", "bwa_index", stale=True,
+            env_extra={"STUB_PARTIAL_FAIL": "1"},
+        )
+        self.assertNotEqual(res.proc.returncode, 0)
+        for p in res.outputs:
+            self.assertFalse(p.exists(), f"bwa_index partial failure left output: {p}")
+        self.assertIn("bwa index failed; removed partial outputs", res.log.read_text())
+        self.h.assert_clean(self, res, "bwa_index partial failure")
+
     def test_strict_population_filter_variants(self):
         res = self.h.run("population.oxoflow", "population_filter_variants", stale=True)
         self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
@@ -837,23 +917,72 @@ class GatedShellTest(unittest.TestCase):
 
     def test_strict_testcase_markers_and_fake_green(self):
         cfg = {"testcase_activate": True, "testcase_locus": "chr1:42"}
+        expected = ("testcase.yaml", "candidates.vcf", "ref.fa", "scenario.yaml", "tumor.bam")
+
+        def seed_stale(rule_name):
+            def setup(work, cfg, scratch):
+                caller = "freebayes" if rule_name.endswith("freebayes") else "delly"
+                d = work / "results" / "testcases" / cfg["group_name"] / caller / cfg["testcase_locus"]
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "stale-from-previous-run.txt").write_text("STALE_DIR_CONTENT\n")
+                (d / "testcase.yaml").write_text("STALE_TESTCASE\n")
+            return setup
+
         for rule in ("testcase_freebayes", "testcase_delly"):
-            res = self.h.run("testcase.oxoflow", rule, cfg_overrides=cfg, stale=True)
+            res = self.h.run(
+                "testcase.oxoflow", rule, cfg_overrides=cfg,
+                stale=True, setup=seed_stale(rule),
+            )
             self.assertEqual(res.proc.returncode, 0, res.proc.stderr)
             self.assertTrue(res.outputs[0].exists())
             testcase_dir = res.outputs[0].parent
-            produced = [p for p in testcase_dir.iterdir() if p.name != ".completed"]
-            self.assertEqual(len(produced), 1, rule)
-            self.assertIn("locus=chr1:42", produced[0].read_text())
+            self.assertFalse(
+                (testcase_dir / "stale-from-previous-run.txt").exists(),
+                f"{rule}: stale non-marker file survived rerun",
+            )
+            for name in expected:
+                p = testcase_dir / name
+                self.assertTrue(p.is_file(), f"{rule}: missing expected testcase file {name}")
+                self.assertGreater(p.stat().st_size, 0, f"{rule}: empty expected file {name}")
+                self.assertNotIn(SENTINEL, p.read_text(), f"{rule}: sentinel in {name}")
+            self.assertIn("locus=chr1:42", (testcase_dir / "testcase.yaml").read_text())
+            self.assertNotIn("STALE_TESTCASE", (testcase_dir / "testcase.yaml").read_text())
+            self.assertTrue((testcase_dir / "candidates.vcf").read_text().startswith("##fileformat=VCFv4.2"))
+            self.assertTrue((testcase_dir / "ref.fa").read_text().startswith(">"))
+            self.assertIn("event: test", (testcase_dir / "scenario.yaml").read_text())
+            self.assertIn("BAM", (testcase_dir / "tumor.bam").read_text())
             self.h.assert_clean(self, res, rule)
-            # Tool exits 0 but writes nothing: the marker must not be touched.
+
+            # Rerun with stale directory contents present and STUB_EMPTY (tool
+            # exits 0 but writes nothing): clearing the directory at rule start
+            # must make the post-run check fail and never touch the marker.
             r = self.h.run(
                 "testcase.oxoflow", rule, cfg_overrides=cfg,
-                env_extra={"STUB_EMPTY": "1"}, stale=True,
+                env_extra={"STUB_EMPTY": "1"}, stale=True, setup=seed_stale(rule),
             )
             self.assertNotEqual(r.proc.returncode, 0, rule)
             self.assertFalse(r.outputs[0].exists(), rule)
+            stale_dir = r.outputs[0].parent
+            self.assertFalse(
+                (stale_dir / "stale-from-previous-run.txt").exists(),
+                f"{rule}: stale directory file survived STUB_EMPTY rerun",
+            )
+            self.assertFalse(
+                (stale_dir / "testcase.yaml").exists(),
+                f"{rule}: stale testcase.yaml survived STUB_EMPTY rerun",
+            )
             self.h.assert_clean(self, r, f"{rule} fake-green")
+
+            # Partial output (only testcase.yaml) must fail expected-file and
+            # VCF-header validation closed, removing the partial directory.
+            r = self.h.run(
+                "testcase.oxoflow", rule, cfg_overrides=cfg,
+                env_extra={"STUB_PARTIAL": "1"}, stale=True, setup=seed_stale(rule),
+            )
+            self.assertNotEqual(r.proc.returncode, 0, rule)
+            self.assertFalse(r.outputs[0].exists(), rule)
+            self.assertFalse((r.outputs[0].parent / "testcase.yaml").exists(), rule)
+            self.h.assert_clean(self, r, f"{rule} partial")
 
     def test_strict_metadata_validate(self):
         def link_scripts(work, cfg, scratch):

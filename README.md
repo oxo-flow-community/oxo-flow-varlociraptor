@@ -527,7 +527,9 @@ Further gates inside the default-path modules: `target_regions`,
   modules are exercised by planning/contract, executed rendered-shell stub
   tests (all 12 gated/secondary modules, 77 rules) and targeted fixtures,
   not by a full live run of every branch. All 77 rule shells enforce
-  `set -euo pipefail`, rule-scoped stale-output clearing, `mktemp` scratch
+  `set -euo pipefail`, rule-scoped stale-output clearing (including guarded
+  directory clears for the STAR index and varlociraptor testcase outputs and
+  declared `.bai` validation for `apply_bqsr_consensus`), `mktemp` scratch
   isolation with cleanup, and fail-closed output validation/staging;
   `test/check_gated_hardening.py`, `test/test_gated_hardening_contracts.py`
   and `test/test_gated_shells.py` guard and execute that contract.

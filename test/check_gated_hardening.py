@@ -273,6 +273,8 @@ def check(root):
                     err("bwa index prefix changed")
                 if "input fasta missing or empty" not in sh:
                     err("bwa_index lacks input fasta validation")
+                if 'if ! TMPDIR="$tmpdir" bwa index' not in sh or "removed partial outputs" not in sh:
+                    err("bwa_index must clean partial outputs when bwa index fails")
             if key == "population.oxoflow:clean_population_db":
                 if '"{config.population_db_path}"' not in sh:
                     err("clean_population_db must compare/read configured db path")
@@ -281,6 +283,9 @@ def check(root):
             if key == "population.oxoflow:population_db_update":
                 if "ins=({input[0]} {input[2]})" not in sh:
                     err("population_db_update must guard both merged inputs")
+            if key == "consensus.oxoflow:apply_bqsr_consensus":
+                if "test -s {output[1]}" not in sh or "produced incomplete outputs" not in sh:
+                    err("apply_bqsr_consensus must validate the declared .bai output")
             if key == "fusion.oxoflow:arriba":
                 if "if ! arriba_help=$(arriba -h 2>&1); then" not in sh:
                     err("arriba help probe must fail closed without || true")
@@ -291,11 +296,23 @@ def check(root):
                     err("star_index must validate STAR genome output before marker touch")
                 if "test -f resources/star_genome/.genome_complete" not in sh:
                     err("star_index marker check changed")
+                if 'rm -rf "$star_dir"' not in sh or "refusing to clear STAR genome directory containing input" not in sh:
+                    err("star_index must clear the rule-scoped STAR genome directory with an input guard")
+                if "for f in SA SAindex genomeParameters.txt; do" not in sh:
+                    err("star_index must validate freshly generated SA/SAindex/genomeParameters.txt")
             if key in ("testcase.oxoflow:testcase_freebayes", "testcase.oxoflow:testcase_delly"):
                 if 'find "$testcase_dir" -mindepth 1' not in sh:
                     err("testcase marker must be backed by non-marker output files")
                 if "test -f {output[0]}" not in sh:
                     err("testcase marker check changed")
+                if ('rm -rf "$testcase_dir"\nmkdir -p "$testcase_dir"' not in sh
+                        or "refusing to clear testcase directory containing input" not in sh
+                        or "refusing to clear unexpected testcase directory" not in sh):
+                    err("testcase output directory is not cleared before rerun with scope/input guards")
+                if "for f in testcase.yaml candidates.vcf ref.fa scenario.yaml {config.sample_alias}.bam; do" not in sh:
+                    err("testcase expected per-locus output files are not validated")
+                if "grep -q '^##fileformat=VCF' \"$testcase_dir/candidates.vcf\"" not in sh:
+                    err("testcase candidates.vcf header validation missing")
             if key in ("primers.oxoflow:primer_to_bed", "primers.oxoflow:primer_to_bed_paired"):
                 if 'samtools sort -n -T "$tmpdir/sort"' not in sh:
                     err("primer_to_bed must isolate samtools sort scratch with -T")

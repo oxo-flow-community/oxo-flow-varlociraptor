@@ -23,7 +23,11 @@
 #     a single locus). --obs uses config.sample_alias, as upstream
 #     get_varlociraptor_obs_args renders it.
 #   * The upstream `directory()` output is a directory + `.completed` marker
-#     file (oxo-flow targets files); the marker is the rule output.
+#     file (oxo-flow targets files); the marker is the rule output. The shell
+#     clears the rule-scoped results/testcases/.../<locus>/ directory before
+#     each run (with an input-inside-output guard) and validates the expected
+#     varlociraptor testcase files (testcase.yaml, candidates.vcf, ref.fa,
+#     scenario.yaml, <sample_alias>.bam) so stale files cannot fake a rerun.
 #   * gather_observations consumes results/observations/{caller}/.../{config.sample_id}.0.bcf
 #     (scatteritem frozen to 0, like the rest of the port); upstream's
 #     scatter.calling(16) would produce 16 chunks gathered with the same
@@ -141,16 +145,37 @@ for o in "${outs[@]}"; do
 done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]}
+testcase_dir=$(dirname {output[0]})
+case "$testcase_dir" in
+  results/testcases/*|*/results/testcases/*) ;;
+  *) echo "refusing to clear unexpected testcase directory: $testcase_dir" >&2; exit 1;;
+esac
+case "/$testcase_dir/" in
+  */../*|*/./*) echo "refusing unsafe testcase directory path: $testcase_dir" >&2; exit 1;;
+esac
+for i in "${ins[@]}"; do
+  case "$i" in
+    "$testcase_dir"|"$testcase_dir"/*) echo "refusing to clear testcase directory containing input: $i" >&2; exit 1;;
+  esac
+done
+rm -rf "$testcase_dir"
+mkdir -p "$testcase_dir"
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
 cleanup() { rm -rf "$tmpdir"; }
 trap cleanup EXIT
-mkdir -p $(dirname {output[0]})
-TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
+TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix "$testcase_dir" \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
   generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
-testcase_dir=$(dirname {output[0]})
 test -d "$testcase_dir"
-test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
+test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
+for f in testcase.yaml candidates.vcf ref.fa scenario.yaml {config.sample_alias}.bam; do
+  if ! test -s "$testcase_dir/$f"; then
+    rm -rf "$testcase_dir"
+    echo "varlociraptor testcase missing expected output $f in $testcase_dir" >&2
+    exit 1
+  fi
+done
+grep -q '^##fileformat=VCF' "$testcase_dir/candidates.vcf" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase candidates.vcf lacks VCF header" >&2; exit 1; }
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 
@@ -184,16 +209,37 @@ for o in "${outs[@]}"; do
 done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]}
+testcase_dir=$(dirname {output[0]})
+case "$testcase_dir" in
+  results/testcases/*|*/results/testcases/*) ;;
+  *) echo "refusing to clear unexpected testcase directory: $testcase_dir" >&2; exit 1;;
+esac
+case "/$testcase_dir/" in
+  */../*|*/./*) echo "refusing unsafe testcase directory path: $testcase_dir" >&2; exit 1;;
+esac
+for i in "${ins[@]}"; do
+  case "$i" in
+    "$testcase_dir"|"$testcase_dir"/*) echo "refusing to clear testcase directory containing input: $i" >&2; exit 1;;
+  esac
+done
+rm -rf "$testcase_dir"
+mkdir -p "$testcase_dir"
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
 cleanup() { rm -rf "$tmpdir"; }
 trap cleanup EXIT
-mkdir -p $(dirname {output[0]})
-TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
+TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix "$testcase_dir" \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
   generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
-testcase_dir=$(dirname {output[0]})
 test -d "$testcase_dir"
-test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
+test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
+for f in testcase.yaml candidates.vcf ref.fa scenario.yaml {config.sample_alias}.bam; do
+  if ! test -s "$testcase_dir/$f"; then
+    rm -rf "$testcase_dir"
+    echo "varlociraptor testcase missing expected output $f in $testcase_dir" >&2
+    exit 1
+  fi
+done
+grep -q '^##fileformat=VCF' "$testcase_dir/candidates.vcf" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase candidates.vcf lacks VCF header" >&2; exit 1; }
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 

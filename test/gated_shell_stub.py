@@ -9,10 +9,16 @@ vcf2maf.pl).
 
 Behaviour is controlled by environment variables understood by every tool:
 
-  STUB_FAIL=1       print an error and exit 7
-  STUB_EMPTY=1      exit 0 but produce empty/missing outputs (fake-green probe)
-  STUB_MALFORMED=1  emit malformed non-header content where applicable
-  STUB_ARGV_LOG=... append "<tool> <argv...>" lines for flag assertions
+  STUB_FAIL=1          print an error and exit 7
+  STUB_EMPTY=1         exit 0 but produce empty/missing outputs (fake-green probe)
+  STUB_MALFORMED=1     emit malformed non-header content where applicable
+  STUB_PARTIAL=1       exit 0 after writing only a subset of required outputs
+  STUB_PARTIAL_FAIL=1  write a partial bwa index and exit 7
+  STUB_HELP_FAIL=1     make `arriba -h` exit 7 before version parsing
+  STUB_BAD_VERSION=1   make `arriba -h` print a non-numeric Version line
+  STUB_NO_BAI=1        GATK ApplyBQSR writes the BAM but no .bai
+  STUB_EMPTY_BAI=1     GATK ApplyBQSR writes the BAM and an empty .bai
+  STUB_ARGV_LOG=...    append "<tool> <argv...>" lines for flag assertions
 
 Outputs are derived deterministically from tiny text fixtures so tests can
 assert numeric/content values (row counts, positions, depths, flags) rather
@@ -30,6 +36,12 @@ def env_flag(name):
 FAIL = env_flag("STUB_FAIL")
 EMPTY = env_flag("STUB_EMPTY")
 MALFORMED = env_flag("STUB_MALFORMED")
+PARTIAL = env_flag("STUB_PARTIAL")
+PARTIAL_FAIL = env_flag("STUB_PARTIAL_FAIL")
+HELP_FAIL = env_flag("STUB_HELP_FAIL")
+BAD_VERSION = env_flag("STUB_BAD_VERSION")
+NO_BAI = env_flag("STUB_NO_BAI")
+EMPTY_BAI = env_flag("STUB_EMPTY_BAI")
 ARGV_LOG = os.environ.get("STUB_ARGV_LOG")
 TOOL = os.path.basename(sys.argv[0])
 ARGS = sys.argv[1:]
@@ -413,6 +425,9 @@ def bwa(args):
             if ln.startswith(">"):
                 continue
             bases += len(re.sub(r"\s+", "", ln))
+        if PARTIAL_FAIL:
+            write_text(prefix + ".amb", f"length={bases}\n")
+            die("injected partial bwa index failure", 7)
         for ext in (".amb", ".ann", ".bwt", ".pac", ".sa"):
             write_text(prefix + ext, "" if EMPTY else f"length={bases}\n")
         return 0
@@ -772,9 +787,21 @@ def varlociraptor(args):
             if EMPTY:
                 return 0
             if MALFORMED:
-                write_text(os.path.join(prefix, "testcase.tsv"), "BROKEN\n")
+                write_text(os.path.join(prefix, "testcase.yaml"), "BROKEN\n")
                 return 0
-            write_text(os.path.join(prefix, "testcase.tsv"), f"TESTCASE\tlocus={locus}\tobs={obs}\n")
+            alias = obs.split("=", 1)[0]
+            write_text(os.path.join(prefix, "testcase.yaml"), f"TESTCASE\tlocus={locus}\tobs={obs}\n")
+            if PARTIAL:
+                return 0
+            write_text(
+                os.path.join(prefix, "candidates.vcf"),
+                "##fileformat=VCFv4.2\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                "chr1\t42\t.\tA\tT\t99\tPASS\t.\n",
+            )
+            write_text(os.path.join(prefix, "ref.fa"), ">chr1\nACGTACGTACGT\n")
+            write_text(os.path.join(prefix, "scenario.yaml"), "event: test\n")
+            write_text(os.path.join(prefix, alias + ".bam"), "BAM\ttestcase=1\n")
             return 0
         obs = parse_option(rest, "--obs")
         props = option_values(rest, "--propagate-info-fields", 3) if has_flag(rest, "--propagate-info-fields") else []
@@ -860,6 +887,11 @@ def multiqc(args):
 
 def arriba(args):
     if "-h" in args or "--help" in args or has_flag(args, "--version"):
+        if HELP_FAIL:
+            die("injected arriba help failure", 7)
+        if BAD_VERSION:
+            sys.stdout.write("Arriba gene fusion detector\nUsage: arriba [options]\nVersion: detector\n")
+            return 0
         sys.stdout.write("Arriba gene fusion detector\nUsage: arriba [options]\nVersion: 7.3.0\n")
         return 0
     out = parse_option(args, "-o")
@@ -890,6 +922,10 @@ def star(args):
         if MALFORMED:
             die("STAR malformed input", 3)
         write_text(os.path.join(genome_dir, "Genome"), "GENOME\tbases=12\n")
+        if PARTIAL:
+            return 0
+        write_text(os.path.join(genome_dir, "SA"), "SA\tbases=12\n")
+        write_text(os.path.join(genome_dir, "SAindex"), "SAindex\tbases=12\n")
         write_text(os.path.join(genome_dir, "genomeParameters.txt"), "versionGenome 2.7.11b\n")
         return 0
     prefix = parse_option(args, "--outFileNamePrefix")
@@ -1024,6 +1060,13 @@ def gatk(args):
         write_text(out, "GATK\tmode=BaseRecalibratorSpark\tbqsr=1\n")
     elif "ApplyBQSR" in args:
         write_text(out, "GATK\tmode=ApplyBQSR\n")
+        if NO_BAI:
+            return 0
+        bai = os.path.splitext(out)[0] + ".bai"
+        if EMPTY_BAI:
+            write_text(bai, "")
+            return 0
+        write_text(bai, "BAI\tmode=ApplyBQSR\n")
     else:
         die("unsupported gatk tool")
     return 0
@@ -1058,9 +1101,9 @@ def main():
     if fn is None:
         die(f"no stub dispatch for {TOOL}")
     if FAIL:
-        # arriba's help probe must still parse a valid version so failure
-        # injection exercises the main command (the bad-version path is
-        # covered separately by test_audit_fixes.py).
+        # arriba's STUB_FAIL failure injection exercises the main command;
+        # STUB_HELP_FAIL and STUB_BAD_VERSION separately exercise the -h
+        # probe failure and version-validation branches.
         if TOOL == "arriba" and ("-h" in ARGS or "--help" in ARGS):
             return fn(ARGS)
         die("injected tool failure", 7)

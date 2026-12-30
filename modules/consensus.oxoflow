@@ -372,6 +372,12 @@ memory = "1G"
 conda = "envs/gatk.yaml"
 
 # ---- upstream rule: apply_bqsr (consensus input) ----------------------------
+# GATK ApplyBQSR creates the BAM plus the sibling .bai by default
+# (create-output-bam-index defaults to true in GATK 4.4.0.0; the upstream
+# v2.3.2/bio/gatk/applybqsr wrapper does not index explicitly and upstream
+# v6.13.1 apply_bqsr declares both bam and bai as outputs). Both declared
+# outputs are validated fail-closed here, and partial outputs are removed if
+# either is missing or empty.
 [[rules]]
 name = "apply_bqsr_consensus"
 depends_on = ["metadata::validate_metadata"]
@@ -406,7 +412,13 @@ trap cleanup EXIT
 gatk --java-options '-Xmx164M -Djava.io.tmpdir='"$tmpdir" ApplyBQSR \
   --input {input[0]} --bqsr-recal-file {input[5]} --reference {input[2]} \
   --tmp-dir "$tmpdir" --output {output[0]}
-test -s {output[0]}) 2> {log}"""
+if ! test -s {output[0]} || ! test -s {output[1]}; then
+  rm -f {output[0]} {output[1]}
+  echo "GATK ApplyBQSR produced incomplete outputs (non-empty BAM and .bai required)" >&2
+  exit 1
+fi
+test -s {output[0]}
+test -s {output[1]}) 2> {log}"""
 
 log = "logs/gatk/gatk_applybqsr/{config.sample_id}.consensus.log"
 
