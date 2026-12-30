@@ -36,7 +36,21 @@ description = "Validate configured sample metadata (identifiers, enums, purity) 
 input = ["scripts/validate_metadata.py"]
 output = ["results/metadata-validation.json"]
 shell = """(set -euo pipefail
-python3 scripts/validate_metadata.py --output {output}
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-metadata-validate-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/validation.json"
+TMPDIR="$tmpdir" python3 scripts/validate_metadata.py --output "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}"""
 log = "logs/metadata-validation.log"
 

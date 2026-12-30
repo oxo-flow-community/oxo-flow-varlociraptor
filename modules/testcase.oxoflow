@@ -46,7 +46,25 @@ description = "Gather the freebayes observation chunks into one BCF (bcftools co
 when = "config.testcase_activate"
 input = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf"]
 output = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.all.bcf"]
-shell = "bcftools concat --output {output[0]} --output-type b -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-gather-freebayes-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/gather-observations/freebayes/{config.group_name}/{config.sample_id}.log"
 
 [rules.resources]
@@ -63,7 +81,25 @@ description = "Gather the delly observation chunks into one BCF (bcftools concat
 when = "config.testcase_activate"
 input = ["results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf"]
 output = ["results/observations/delly/{config.group_name}/{config.sample_id}.all.bcf"]
-shell = "bcftools concat --output {output[0]} --output-type b -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-gather-delly-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/gather-observations/delly/{config.group_name}/{config.sample_id}.log"
 
 [rules.resources]
@@ -94,10 +130,24 @@ input = [
 ]
 output = ["results/testcases/{config.group_name}/freebayes/{config.testcase_locus}/.completed"]
 shell = """(set -euo pipefail
+outs=({output[0]})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
 mkdir -p $(dirname {output[0]})
-varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
+TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
   generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
+testcase_dir=$(dirname {output[0]})
+test -d "$testcase_dir"
+test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 
@@ -122,10 +172,24 @@ input = [
 ]
 output = ["results/testcases/{config.group_name}/delly/{config.testcase_locus}/.completed"]
 shell = """(set -euo pipefail
+outs=({output[0]})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
 mkdir -p $(dirname {output[0]})
-varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
+TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
   generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
+testcase_dir=$(dirname {output[0]})
+test -d "$testcase_dir"
+test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 

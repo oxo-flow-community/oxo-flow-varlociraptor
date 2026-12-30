@@ -61,8 +61,17 @@ input = [
 output = ["resources/star_genome/.genome_complete"]
 shell = """
 set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
 mkdir -p resources/star_genome
-tmpdir=$(mktemp -d)
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-star-index-XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
 STAR --runThreadN 4 --runMode genomeGenerate \
   --genomeFastaFiles resources/genome.dna.homo_sapiens.GRCh38.111.fasta \
@@ -70,6 +79,7 @@ STAR --runThreadN 4 --runMode genomeGenerate \
   --sjdbGTFfile resources/annotation.gtf \
   --outTmpDir "$tmpdir/STARtmp" \
   --genomeDir resources/star_genome 2> {log}
+test -s resources/star_genome/Genome || { echo "STAR genomeGenerate produced no Genome file" >&2; exit 1; }
 touch resources/star_genome/.genome_complete
 test -f resources/star_genome/.genome_complete
 """
@@ -101,7 +111,16 @@ output = [
 ]
 shell = """
 set -euo pipefail
-tmpdir=$(mktemp -d)
+outs=({output[0]} {output[1]})
+ins=({input[0]} {input[1]} {input[2]} {input[3]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]} {output[1]}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-star-align-XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
 STAR --runThreadN 12 \
   --genomeDir resources/star_genome \
@@ -113,8 +132,12 @@ STAR --runThreadN 12 \
   --chimJunctionOverhangMin 10 --chimScoreMin 1 --chimScoreDropMax 30 --chimScoreJunctionNonGTAG 0 \
   --chimScoreSeparation 1 --alignSJstitchMismatchNmax 5 -1 5 5 --chimSegmentReadGapMax 3 \
   --outTmpDir "$tmpdir/STARtmp" --outFileNamePrefix "$tmpdir/" \
-  --outStd BAM_SortedByCoordinate > {output[0]} 2> {log}
-cat "$tmpdir/ReadsPerGene.out.tab" > {output[1]}
+  --outStd BAM_SortedByCoordinate > "$tmpdir/star.bam" 2> {log}
+cat "$tmpdir/ReadsPerGene.out.tab" > "$tmpdir/ReadsPerGene.tsv"
+test -s "$tmpdir/star.bam"
+test -s "$tmpdir/ReadsPerGene.tsv"
+mv -f "$tmpdir/star.bam" {output[0]}
+mv -f "$tmpdir/ReadsPerGene.tsv" {output[1]}
 test -s {output[0]}
 test -s {output[1]}
 """
@@ -145,7 +168,21 @@ output = [
 ]
 shell = """
 set -euo pipefail
-arriba_help=$(arriba -h 2>&1 || true)
+outs=({output[0]} {output[1]})
+ins=({input[0]} {input[1]} {input[2]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]} {output[1]}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-arriba-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+if ! arriba_help=$(arriba -h 2>&1); then
+  echo "arriba -h failed" >&2
+  exit 1
+fi
 arriba_vers=$(printf '%s\\n' "$arriba_help" | awk '/^Version: / { print $2; exit }')
 if ! printf '%s\\n' "$arriba_vers" | grep -Eq '^[0-9]+(\\.[0-9]+)+$'; then
   echo "could not determine Arriba version from arriba -h (got: ${arriba_vers:-empty})" >&2
@@ -156,10 +193,14 @@ arriba -x results/mapped/star/{config.sample_id}.bam \
   -g resources/annotation.gtf \
   -b $CONDA_PREFIX/var/lib/arriba/blacklist_hg38_GRCh38_v${arriba_vers}.tsv.gz \
   -k $CONDA_PREFIX/var/lib/arriba/known_fusions_hg38_GRCh38_v${arriba_vers}.tsv.gz \
-  -o results/arriba/{config.sample_id}.fusions.tsv \
-  -O results/arriba/{config.sample_id}.fusions.discarded.tsv \
+  -o "$tmpdir/fusions.tsv" \
+  -O "$tmpdir/fusions.discarded.tsv" \
   -u -f no_genomic_support,genomic_support,no_coverage,mismatches,homopolymer,low_entropy,duplicates,min_support \
   2> {log}
+test -s "$tmpdir/fusions.tsv"
+test -s "$tmpdir/fusions.discarded.tsv"
+mv -f "$tmpdir/fusions.tsv" {output[0]}
+mv -f "$tmpdir/fusions.discarded.tsv" {output[1]}
 test -s {output[0]}
 test -s {output[1]}
 """
@@ -179,7 +220,25 @@ input = [
     "resources/annotation.gtf",
 ]
 output = ["results/arriba/{config.sample_id}.fusions.annotated.tsv"]
-shell = "annotate_exon_numbers.sh {input[0]} {input[1]} {output} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-annotate-exons-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/annotated.tsv"
+TMPDIR="$tmpdir" annotate_exon_numbers.sh {input[0]} {input[1]} "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/annotate_fusions/{config.sample_id}.log"
 
 [rules.environment]
@@ -197,7 +256,26 @@ input = [
     "results/arriba/{config.sample_id}.fusions.annotated.tsv",
 ]
 output = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.vcf"]
-shell = "convert_fusions_to_vcf.sh {input[0]} {input[2]} {output} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[2]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-convert-fusions-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/converted.vcf"
+TMPDIR="$tmpdir" convert_fusions_to_vcf.sh {input[0]} {input[2]} "$out_tmp"
+test -s "$out_tmp"
+grep -q '^##fileformat=VCF' "$out_tmp" || { echo "convert_fusions_to_vcf.sh output is not a VCF (missing ##fileformat header)" >&2; exit 1; }
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/convert_fusions/{config.sample_id}.log"
 
 [rules.environment]
@@ -213,9 +291,20 @@ when = "config.fusion_activate"
 input = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.vcf"]
 output = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf"]
 shell = """(set -euo pipefail
-tmpdir=$(mktemp -d)
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-sort-arriba-calls-XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
-bcftools sort -m 8000M --output {output} --output-type b --temp-dir "$tmpdir" {input}
+bcftools sort -m 8000M --output "$tmpdir/sorted.bcf" --output-type b --temp-dir "$tmpdir" {input}
+test -s "$tmpdir/sorted.bcf"
+mv -f "$tmpdir/sorted.bcf" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/bcf-sort/{config.sample_id}/{config.sample_id}.log"
@@ -235,7 +324,25 @@ description = "Index the sorted fusion candidates (bcftools index)"
 when = "config.fusion_activate"
 input = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf"]
 output = ["results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-bcf-index-arriba-candidates-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.log"
 
 [rules.environment]
@@ -253,7 +360,25 @@ input = [
     "results/candidate-calls/arriba/{config.sample_id}/{config.sample_id}.bcf.csi",
 ]
 output = ["results/candidate-calls/arriba/{config.group_name}/{config.group_name}.bcf"]
-shell = "bcftools concat --output {output} --output-type b -d exact -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-bcftools-concat-candidates-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/concat_candidates/{config.group_name}.log"
 
 [rules.environment]

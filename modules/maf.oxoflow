@@ -56,7 +56,26 @@ description = "Convert the FDR-controlled variants callset to VCF (bcftools view
 when = "config.maf_activate && (config.calling == \"variants\" || config.calling == \"variants,fusions\")"
 input = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.bcf"]
 output = ["results/maf/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.vcf"]
-shell = "bcftools view -O v -o {output} {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-bcf-to-vcf-variants-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/variants.vcf"
+TMPDIR="$tmpdir" bcftools view -O v -o "$out_tmp" {input}
+test -s "$out_tmp"
+grep -q '^##fileformat=VCF' "$out_tmp" || { echo "bcftools view output is not a VCF (missing ##fileformat header)" >&2; exit 1; }
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/maf/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.log"
 
 [rules.environment]
@@ -70,7 +89,26 @@ description = "Convert the FDR-controlled fusions callset to VCF (bcftools view 
 when = "config.maf_activate && (config.calling == \"fusions\" || config.calling == \"variants,fusions\")"
 input = ["results/final-calls/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.bcf"]
 output = ["results/maf/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.vcf"]
-shell = "bcftools view -O v -o {output} {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-bcf-to-vcf-fusions-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/fusions.vcf"
+TMPDIR="$tmpdir" bcftools view -O v -o "$out_tmp" {input}
+test -s "$out_tmp"
+grep -q '^##fileformat=VCF' "$out_tmp" || { echo "bcftools view output is not a VCF (missing ##fileformat header)" >&2; exit 1; }
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/maf/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.log"
 
 [rules.environment]
@@ -90,6 +128,18 @@ input = [
 ]
 output = ["results/maf/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.maf"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]} {input[2]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-vcf-to-maf-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/out.maf"
 vcf2maf.pl --inhibit-vep \
   --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,MAX_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
   --retain-fmt AF,AFD,DP \
@@ -98,14 +148,16 @@ vcf2maf.pl --inhibit-vep \
   --species homo_sapiens \
   --vcf-tumor-id "{config.sample_alias}" \
   --input-vcf {input[0]} \
-  --output-maf {output} \
+  --output-maf "$out_tmp" \
   --ref-fasta {input[1]} \
   --tumor-id "{config.group_name}_{config.sample_alias}"
-test -s {output}
+test -s "$out_tmp"
 if grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | grep "WARNING: No genotype column for"; then
   echo "vcf2maf reported an unexpected missing genotype column" >&2
   exit 1
-fi) 2>> {log}"""
+fi
+mv -f "$out_tmp" {output}
+test -s {output}) 2>> {log}"""
 
 log = "logs/maf/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.log"
 
@@ -127,6 +179,18 @@ input = [
 ]
 output = ["results/maf/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.maf"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]} {input[2]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-vcf-to-maf-XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+out_tmp="$tmpdir/out.maf"
 vcf2maf.pl --inhibit-vep \
   --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,MAX_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
   --retain-fmt AF,AFD,DP,SROBS,SAOBS \
@@ -135,14 +199,16 @@ vcf2maf.pl --inhibit-vep \
   --species homo_sapiens \
   --vcf-tumor-id "{config.sample_alias}" \
   --input-vcf {input[0]} \
-  --output-maf {output} \
+  --output-maf "$out_tmp" \
   --ref-fasta {input[1]} \
   --tumor-id "{config.group_name}_{config.sample_alias}"
-test -s {output}
+test -s "$out_tmp"
 if grep -v "WARNING: No genotype column for NORMAL in VCF!" {log} | grep "WARNING: No genotype column for"; then
   echo "vcf2maf reported an unexpected missing genotype column" >&2
   exit 1
-fi) 2>> {log}"""
+fi
+mv -f "$out_tmp" {output}
+test -s {output}) 2>> {log}"""
 
 log = "logs/maf/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.log"
 
