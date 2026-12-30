@@ -51,7 +51,30 @@ output = [
     "results/primers/{config.sample_id}.assigned.bam",
     "results/primers/{config.sample_id}.metric.bam",
 ]
-shell = "fgbio AssignPrimers -i {input[0]} -p {input[1]} -m {output[1]} -o {output[0]} &> {log}"
+shell = """
+(set -euo pipefail
+outs=({output[0]} {output[1]})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]} {output[1]}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-assign-primers-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out0_tmp="$tmpdir/assigned.bam"
+out1_tmp="$tmpdir/metric.bam"
+TMPDIR="$tmpdir" fgbio AssignPrimers -i {input[0]} -p {input[1]} -m "$out1_tmp" -o "$out0_tmp"
+test -s "$out0_tmp"
+test -s "$out1_tmp"
+mv -f "$out0_tmp" {output[0]}
+mv -f "$out1_tmp" {output[1]}
+test -s {output[0]}
+test -s {output[1]}) &> {log}
+"""
 log = "logs/primers/assignment/{config.sample_id}.log"
 
 [rules.environment]
@@ -71,7 +94,30 @@ output = [
     "results/primers/{config.sample_id}.primers.bam",
     "results/primers/{config.sample_id}.primerless.bam",
 ]
-shell = "rust-script scripts/filter_primers.rs {input} --primers {output[0]} --primerless {output[1]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output[0]} {output[1]})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]} {output[1]}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-filter-primerless-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out0_tmp="$tmpdir/primers.bam"
+out1_tmp="$tmpdir/primerless.bam"
+TMPDIR="$tmpdir" rust-script scripts/filter_primers.rs {input} --primers "$out0_tmp" --primerless "$out1_tmp"
+test -s "$out0_tmp"
+test -s "$out1_tmp"
+mv -f "$out0_tmp" {output[0]}
+mv -f "$out1_tmp" {output[1]}
+test -s {output[0]}
+test -s {output[1]}) 2> {log}
+"""
 log = "logs/primers/filter/{config.sample_id}.log"
 
 [rules.environment]
@@ -93,11 +139,26 @@ input = [
 output = ["results/trimmed/{config.sample_id}.trimmed.bam"]
 shell = """
 set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-trim-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/trimmed.bam"
 if [ -z "{config.primers_fa2}" ]; then
-  fgbio TrimPrimers -H -i {input[0]} -p {input[1]} -s Coordinate --first-of-pair -o {output} &> {log}
+  fgbio TrimPrimers -H -i {input[0]} -p {input[1]} -s Coordinate --first-of-pair -o "$out_tmp" &> {log}
 else
-  fgbio TrimPrimers -H -i {input[0]} -p {input[1]} -s Coordinate -o {output} &> {log}
+  fgbio TrimPrimers -H -i {input[0]} -p {input[1]} -s Coordinate -o "$out_tmp" &> {log}
 fi
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}
 """
 log = "logs/trimming/{config.sample_id}.log"
@@ -126,6 +187,19 @@ input = [
 output = ["results/primers/uniform_primers.bam"]
 shell = """
 (set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-map-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/mapped.bam"
 shortest=$(awk 'NR % 2 == 0 { gsub(/[[:space:]]/, ""); if (m == 0 || length($0) < m) m = length($0) } END { print m + 0 }' {input[0]})
 if [ "$shortest" -le 0 ]; then echo "cannot determine shortest primer length from {input[0]}" >&2; exit 1; fi
 extra=""
@@ -134,7 +208,9 @@ if [ "$shortest" -lt 19 ]; then extra="$extra -k $shortest"; fi
 # shellcheck disable=SC2086
 bwa mem -t 8 -R '@RG\\tID:uniform\\tSM:uniform' -L 100 $extra \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} \
-  | samtools view -b > {output}
+  | samtools view -b > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}
 """
 log = "logs/bwa_mem/uniform.log"
@@ -165,6 +241,19 @@ input = [
 output = ["results/primers/uniform_primers.bam"]
 shell = """
 (set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-map-paired-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/mapped.bam"
 shortest=$(awk 'NR % 2 == 0 { gsub(/[[:space:]]/, ""); if (m == 0 || length($0) < m) m = length($0) } END { print m + 0 }' {input[0]} {input[1]})
 if [ "$shortest" -le 0 ]; then echo "cannot determine shortest primer length from {input[0]} {input[1]}" >&2; exit 1; fi
 extra=""
@@ -173,7 +262,9 @@ if [ "$shortest" -lt 19 ]; then extra="$extra -k $shortest"; fi
 # shellcheck disable=SC2086
 bwa mem -t 8 -R '@RG\\tID:uniform\\tSM:uniform' -L 100 $extra \
   resources/genome.dna.homo_sapiens.GRCh38.111.fasta {input[0]} {input[1]} \
-  | samtools view -b > {output}
+  | samtools view -b > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}
 """
 log = "logs/bwa_mem/uniform.log"
@@ -194,7 +285,27 @@ description = "Drop unmapped primer alignments (samtools view -F 4)"
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = ["results/primers/uniform_primers.bam"]
 output = ["results/primers/uniform_primers.filtered.bam"]
-shell = "(set -euo pipefail; samtools view -b -F 4 {input} > {output}; test -s {output}) 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-filter-unmapped-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/filtered.bam"
+TMPDIR="$tmpdir" samtools view -b -F 4 {input} > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}
+) 2> {log}
+"""
 log = "logs/primers/uniform_primers_filtered.log"
 
 [rules.environment]
@@ -208,7 +319,27 @@ description = "Drop unmapped primer alignments (samtools view -F 12, paired pane
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = ["results/primers/uniform_primers.bam"]
 output = ["results/primers/uniform_primers.filtered.bam"]
-shell = "(set -euo pipefail; samtools view -b -F 12 {input} > {output}; test -s {output}) 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-filter-unmapped-paired-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/filtered.bam"
+TMPDIR="$tmpdir" samtools view -b -F 12 {input} > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}
+) 2> {log}
+"""
 log = "logs/primers/uniform_primers_filtered.log"
 
 [rules.environment]
@@ -223,7 +354,27 @@ description = "Convert mapped single-end primers to a BED file (samtools sort -n
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = ["results/primers/uniform_primers.filtered.bam"]
 output = ["results/primers/uniform_primers.bed"]
-shell = "(set -euo pipefail; samtools sort -n {input} | bamToBed -i - > {output}; test -s {output}) 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-primer-to-bed-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/out.bed"
+samtools sort -n -T "$tmpdir/sort" {input} | bamToBed -i - > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}
+) 2> {log}
+"""
 log = "logs/primers/uniform_primers_bed.log"
 
 [rules.environment]
@@ -238,7 +389,27 @@ description = "Convert mapped paired primers to a BEDPE file (samtools sort -n |
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = ["results/primers/uniform_primers.filtered.bam"]
 output = ["results/primers/uniform_primers.bedpe"]
-shell = "(set -euo pipefail; samtools sort -n {input} | bamToBed -i - -bedpe > {output}; test -s {output}) 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-primer-to-bed-paired-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/out.bed"
+samtools sort -n -T "$tmpdir/sort" {input} | bamToBed -i - -bedpe > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}
+) 2> {log}
+"""
 log = "logs/primers/uniform_primers_bedpe.log"
 
 [rules.environment]
@@ -253,7 +424,27 @@ description = "Build the primer regions table from the single-end primer BED (sc
 when = "config.primers_activate && config.primers_fa2 == \"\""
 input = ["results/primers/uniform_primers.bed"]
 output = ["results/primers/uniform_primer_regions.tsv"]
-shell = "(set -euo pipefail; python scripts/build_primer_regions.py {input} --output {output} --log {log}; test -s {output}) 2>> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-build-regions-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/regions.tsv"
+TMPDIR="$tmpdir" python scripts/build_primer_regions.py {input} --output "$out_tmp" --log {log}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}
+) 2>> {log}
+"""
 log = "logs/primers/build_uniform_primer_regions.log"
 
 [rules.environment]
@@ -267,7 +458,27 @@ description = "Build the primer regions table from the paired primer BEDPE (scri
 when = "config.primers_activate && config.primers_fa2 != \"\""
 input = ["results/primers/uniform_primers.bedpe"]
 output = ["results/primers/uniform_primer_regions.tsv"]
-shell = "(set -euo pipefail; python scripts/build_primer_regions.py {input} --output {output} --log {log}; test -s {output}) 2>> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-build-regions-paired-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/regions.tsv"
+TMPDIR="$tmpdir" python scripts/build_primer_regions.py {input} --output "$out_tmp" --log {log}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}
+) 2>> {log}
+"""
 log = "logs/primers/build_uniform_primer_regions.log"
 
 [rules.environment]
@@ -281,7 +492,26 @@ description = "Index the primer-trimmed BAM (samtools index v9.15.0 wrapper)"
 when = "config.primers_activate"
 input = ["results/trimmed/{config.sample_id}.trimmed.bam"]
 output = ["results/trimmed/{config.sample_id}.trimmed.bai"]
-shell = "samtools index {input} {output} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-bam-index-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.bai"
+TMPDIR="$tmpdir" samtools index {input} "$idx_tmp"
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bam-index/trimmed/{config.sample_id}.log"
 
 [rules.environment]

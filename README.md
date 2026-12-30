@@ -521,10 +521,22 @@ Further gates inside the default-path modules: `target_regions`,
 - **Verification scope** — the default path was live-tested with oxo-flow
   0.35.1 on the fixtures with staged references; the current revision is
   validated with `oxo-flow validate`/`lint`/`dry-run`/`debug` (default and
-  gated branches) and executed offline tests; CI runs `test/run.sh` on pinned
-  v0.35.0 and probes the documented minimum v0.17.0 metadata/scenario startup
-  path. Gated branch modules are exercised by planning/contract and executed
-  unit tests, not by a full live run of every branch.
+  gated branches, including oxo-flow 0.38.1 on the bench host) and executed
+  offline tests; CI runs `test/run.sh` on pinned v0.35.0 and probes the
+  documented minimum v0.17.0 metadata/scenario startup path. Gated branch
+  modules are exercised by planning/contract, executed rendered-shell stub
+  tests (all 12 gated/secondary modules, 77 rules) and targeted fixtures,
+  not by a full live run of every branch. All 77 rule shells enforce
+  `set -euo pipefail`, rule-scoped stale-output clearing (including guarded
+  directory clears for the STAR index and varlociraptor testcase outputs and
+  declared `.bai` validation for `apply_bqsr_consensus`), `mktemp` scratch
+  isolation with function-form EXIT cleanup (`cleanup() { ...; }` +
+  `trap cleanup EXIT`, accepted by v0.35.0 and v0.38.1; v0.35.0's
+  recursive-deletion check rejects the shell-escaped `'\''` form of a
+  single-quoted trap inside its conda wrapper, while accepting the raw form),
+  and fail-closed output validation/staging;
+  `test/check_gated_hardening.py`, `test/test_gated_hardening_contracts.py`
+  and `test/test_gated_shells.py` guard and execute that contract.
 
 ## Test
 
@@ -540,9 +552,11 @@ full override using a new sample id/group/alias/platform/purity plus every
 gated branch), delly pinned download/local copy, pangenome autoindex memory
 and gate, datavzrd spells-path rewiring, clean-tree plan reproducibility
 (89/89 default rules), branch planning for every gated config key, plus the
-static contract and executed-shell tests in `test/check_audit_contracts.py`,
-`test/test_audit_contracts.py`, `test/test_audit_fixes.py`,
-`test/test_population_annotation.py` and the rendered-shell checks. Tests that
+static contract and executed-shell tests in `test/check_gated_hardening.py`,
+`test/test_gated_hardening_contracts.py`, `test/test_gated_shells.py`,
+`test/check_audit_contracts.py`, `test/test_audit_contracts.py`,
+`test/test_audit_fixes.py`, `test/test_population_annotation.py` and the
+rendered-shell checks. Tests that
 need optional tools (vembrane, pandas/pysam, R) skip with a message when the
 tool is unavailable; CI pins oxo-flow v0.35.0 and probes the minimum v0.17.0. The suite runs in temporary
 directories and never deletes a pre-existing `results/` or reference files.

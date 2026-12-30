@@ -23,7 +23,11 @@
 #     a single locus). --obs uses config.sample_alias, as upstream
 #     get_varlociraptor_obs_args renders it.
 #   * The upstream `directory()` output is a directory + `.completed` marker
-#     file (oxo-flow targets files); the marker is the rule output.
+#     file (oxo-flow targets files); the marker is the rule output. The shell
+#     clears the rule-scoped results/testcases/.../<locus>/ directory before
+#     each run (with an input-inside-output guard) and validates the expected
+#     varlociraptor testcase files (testcase.yaml, candidates.vcf, ref.fa,
+#     scenario.yaml, <sample_alias>.bam) so stale files cannot fake a rerun.
 #   * gather_observations consumes results/observations/{caller}/.../{config.sample_id}.0.bcf
 #     (scatteritem frozen to 0, like the rest of the port); upstream's
 #     scatter.calling(16) would produce 16 chunks gathered with the same
@@ -46,7 +50,26 @@ description = "Gather the freebayes observation chunks into one BCF (bcftools co
 when = "config.testcase_activate"
 input = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf"]
 output = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.all.bcf"]
-shell = "bcftools concat --output {output[0]} --output-type b -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-gather-freebayes-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/gather-observations/freebayes/{config.group_name}/{config.sample_id}.log"
 
 [rules.resources]
@@ -63,7 +86,26 @@ description = "Gather the delly observation chunks into one BCF (bcftools concat
 when = "config.testcase_activate"
 input = ["results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf"]
 output = ["results/observations/delly/{config.group_name}/{config.sample_id}.all.bcf"]
-shell = "bcftools concat --output {output[0]} --output-type b -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-gather-delly-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/gather-observations/delly/{config.group_name}/{config.sample_id}.log"
 
 [rules.resources]
@@ -94,10 +136,46 @@ input = [
 ]
 output = ["results/testcases/{config.group_name}/freebayes/{config.testcase_locus}/.completed"]
 shell = """(set -euo pipefail
-mkdir -p $(dirname {output[0]})
-varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
+outs=({output[0]})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]}
+testcase_dir=$(dirname {output[0]})
+case "$testcase_dir" in
+  results/testcases/*|*/results/testcases/*) ;;
+  *) echo "refusing to clear unexpected testcase directory: $testcase_dir" >&2; exit 1;;
+esac
+case "/$testcase_dir/" in
+  */../*|*/./*) echo "refusing unsafe testcase directory path: $testcase_dir" >&2; exit 1;;
+esac
+for i in "${ins[@]}"; do
+  case "$i" in
+    "$testcase_dir"|"$testcase_dir"/*) echo "refusing to clear testcase directory containing input: $i" >&2; exit 1;;
+  esac
+done
+rm -rf "$testcase_dir"
+mkdir -p "$testcase_dir"
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix "$testcase_dir" \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
   generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
+test -d "$testcase_dir"
+test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
+for f in testcase.yaml candidates.vcf ref.fa scenario.yaml {config.sample_alias}.bam; do
+  if ! test -s "$testcase_dir/$f"; then
+    rm -rf "$testcase_dir"
+    echo "varlociraptor testcase missing expected output $f in $testcase_dir" >&2
+    exit 1
+  fi
+done
+grep -q '^##fileformat=VCF' "$testcase_dir/candidates.vcf" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase candidates.vcf lacks VCF header" >&2; exit 1; }
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 
@@ -122,10 +200,46 @@ input = [
 ]
 output = ["results/testcases/{config.group_name}/delly/{config.testcase_locus}/.completed"]
 shell = """(set -euo pipefail
-mkdir -p $(dirname {output[0]})
-varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
+outs=({output[0]})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output[0]}
+testcase_dir=$(dirname {output[0]})
+case "$testcase_dir" in
+  results/testcases/*|*/results/testcases/*) ;;
+  *) echo "refusing to clear unexpected testcase directory: $testcase_dir" >&2; exit 1;;
+esac
+case "/$testcase_dir/" in
+  */../*|*/./*) echo "refusing unsafe testcase directory path: $testcase_dir" >&2; exit 1;;
+esac
+for i in "${ins[@]}"; do
+  case "$i" in
+    "$testcase_dir"|"$testcase_dir"/*) echo "refusing to clear testcase directory containing input: $i" >&2; exit 1;;
+  esac
+done
+rm -rf "$testcase_dir"
+mkdir -p "$testcase_dir"
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix "$testcase_dir" \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
   generic --obs "{config.sample_alias}={input[0]}" --scenario {input[1]}
+test -d "$testcase_dir"
+test -n "$(find "$testcase_dir" -mindepth 1 ! -name .completed -print -quit)" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase wrote no files to $testcase_dir" >&2; exit 1; }
+for f in testcase.yaml candidates.vcf ref.fa scenario.yaml {config.sample_alias}.bam; do
+  if ! test -s "$testcase_dir/$f"; then
+    rm -rf "$testcase_dir"
+    echo "varlociraptor testcase missing expected output $f in $testcase_dir" >&2
+    exit 1
+  fi
+done
+grep -q '^##fileformat=VCF' "$testcase_dir/candidates.vcf" || { rm -rf "$testcase_dir"; echo "varlociraptor testcase candidates.vcf lacks VCF header" >&2; exit 1; }
 touch {output[0]}
 test -f {output[0]}) 2> {log}"""
 

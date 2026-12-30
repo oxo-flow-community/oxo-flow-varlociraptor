@@ -74,10 +74,25 @@ expand_inputs = [
 ]
 output = ["results/scenarios/{config.group_name}.yaml"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-render-scenario-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/scenario.yaml"
 mkdir -p results/scenarios
 python3 scripts/render_scenario.py --group "{config.group_name}" \
   --alias "{config.sample_alias}" --purity "{config.sample_purity}" \
-  --scenario-file="$OXO_SCENARIO_FILE" --output {output}
+  --scenario-file="$OXO_SCENARIO_FILE" --output "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}"""
 log = "logs/scenarios/{config.group_name}.log"
 
@@ -97,7 +112,26 @@ input = [
     "results/recal/{config.sample_id}.bam",
 ]
 output = ["results/alignment-properties/{config.group_name}/{config.sample_id}.json"]
-shell = "varlociraptor estimate alignment-properties {input[0]} --bams {input[1]} > {output} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-alignment-properties-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/alignment.json"
+TMPDIR="$tmpdir" varlociraptor estimate alignment-properties {input[0]} --bams {input[1]} > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/varlociraptor/alignment-properties/{config.group_name}/{config.sample_id}.log"
 
 [rules.environment]
@@ -124,8 +158,24 @@ input = [
 ]
 output = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf"]
 shell = """
-varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 \
-  --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output {output} 2> {log}
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-freebayes-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/observations.bcf"
+TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
 """
 log = "logs/varlociraptor/preprocess/{config.group_name}/{config.sample_id}.freebayes.0.log"
 
@@ -147,8 +197,24 @@ input = [
 ]
 output = ["results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf"]
 shell = """
-varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --atomic-candidate-variants \
-  --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output {output} 2> {log}
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-freebayes-atomized-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/observations.bcf"
+TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --atomic-candidate-variants --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
 """
 log = "logs/varlociraptor/preprocess/{config.group_name}/{config.sample_id}.freebayes.0.atomized.log"
 
@@ -170,8 +236,24 @@ input = [
 ]
 output = ["results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf"]
 shell = """
-varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 \
-  --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output {output} 2> {log}
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-delly-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/observations.bcf"
+TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
 """
 log = "logs/varlociraptor/preprocess/{config.group_name}/{config.sample_id}.delly.0.log"
 
@@ -191,9 +273,24 @@ input = [
 ]
 output = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-varlo-call-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/calls.bcf"
 varlociraptor call variants generic \
   --obs "{config.sample_alias}=results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf" \
-  --scenario {input[1]} > {output}
+  --scenario {input[1]} > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/varlociraptor/call/freebayes/{config.group_name}/{config.group_name}.0.log"
@@ -212,9 +309,24 @@ input = [
 ]
 output = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-varlo-call-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/calls.bcf"
 varlociraptor call variants generic \
   --obs "{config.sample_alias}=results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf" \
-  --scenario {input[1]} > {output}
+  --scenario {input[1]} > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/varlociraptor/call/delly/{config.group_name}/{config.group_name}.0.log"
@@ -231,9 +343,21 @@ description = "Coordinate-sort the freebayes calls (bcftools sort v2.6.0 wrapper
 input = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf"]
 shell = """(set -euo pipefail
-tmpdir=$(mktemp -d)
-trap 'rm -rf "$tmpdir"' EXIT
-bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-sort-calls-freebayes-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+bcftools sort --output "$tmpdir/sorted.bcf" --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+test -s "$tmpdir/sorted.bcf"
+mv -f "$tmpdir/sorted.bcf" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/bcf-sort/{config.group_name}/{config.group_name}.freebayes.0.log"
@@ -252,9 +376,21 @@ description = "Coordinate-sort the delly calls (bcftools sort v2.6.0 wrapper)"
 input = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf"]
 shell = """(set -euo pipefail
-tmpdir=$(mktemp -d)
-trap 'rm -rf "$tmpdir"' EXIT
-bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-sort-calls-delly-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+bcftools sort --output "$tmpdir/sorted.bcf" --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+test -s "$tmpdir/sorted.bcf"
+mv -f "$tmpdir/sorted.bcf" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/bcf-sort/{config.group_name}/{config.group_name}.delly.0.log"
@@ -272,7 +408,26 @@ depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted freebayes calls (bcftools index)"
 input = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf"]
 output = ["results/calls/varlociraptor/freebayes/{config.group_name}/{config.group_name}.0.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-index-freebayes-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/calls/varlociraptor/freebayes.{config.group_name}.0.log"
 
 [rules.environment]
@@ -284,7 +439,26 @@ depends_on = ["metadata::validate_metadata"]
 description = "Index the sorted delly calls (bcftools index)"
 input = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf"]
 output = ["results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-index-delly-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/calls/varlociraptor/delly.{config.group_name}.0.log"
 
 [rules.environment]
@@ -303,7 +477,26 @@ input = [
     "results/calls/varlociraptor/delly/{config.group_name}/{config.group_name}.0.bcf.csi",
 ]
 output = ["results/calls/varlociraptor/{config.group_name}/{config.group_name}.variants.0.bcf"]
-shell = "bcftools concat --output {output} --output-type b -a {input[0]} {input[1]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-bcftools-concat-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]} {input[1]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/concat-calls/{config.group_name}/{config.group_name}.variants.0.log"
 
 [rules.environment]
@@ -329,9 +522,24 @@ input = [
 ]
 output = ["results/observations/arriba/{config.group_name}/{config.sample_id}.0.bcf"]
 shell = """
-varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 \
-  --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER \
-  --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output {output} 2> {log}
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]} {input[2]} {input[3]} {input[4]} {input[5]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-arriba-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/observations.bcf"
+TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
 """
 log = "logs/varlociraptor/preprocess/{config.group_name}/{config.sample_id}.arriba.0.log"
 
@@ -350,9 +558,24 @@ input = [
 ]
 output = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-varlo-call-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/calls.bcf"
 varlociraptor call variants --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER generic \
   --obs "{config.sample_alias}=results/observations/arriba/{config.group_name}/{config.sample_id}.0.bcf" \
-  --scenario {input[1]} > {output}
+  --scenario {input[1]} > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/varlociraptor/call/arriba/{config.group_name}/{config.group_name}.0.log"
@@ -369,9 +592,21 @@ when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.unsorted.bcf"]
 output = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.bcf"]
 shell = """(set -euo pipefail
-tmpdir=$(mktemp -d)
-trap 'rm -rf "$tmpdir"' EXIT
-bcftools sort --output {output} --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-sort-calls-arriba-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+bcftools sort --output "$tmpdir/sorted.bcf" --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
+test -s "$tmpdir/sorted.bcf"
+mv -f "$tmpdir/sorted.bcf" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/bcf-sort/{config.group_name}/{config.group_name}.arriba.0.log"
@@ -390,7 +625,26 @@ description = "Index the sorted arriba calls (bcftools index)"
 when = "config.calling == \"fusions\" || config.calling == \"variants,fusions\""
 input = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.bcf"]
 output = ["results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-index-arriba-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/calls/varlociraptor/arriba.{config.group_name}.0.log"
 
 [rules.environment]
@@ -408,7 +662,26 @@ input = [
     "results/calls/varlociraptor/arriba/{config.group_name}/{config.group_name}.0.bcf.csi",
 ]
 output = ["results/calls/varlociraptor/{config.group_name}/{config.group_name}.fusions.0.bcf"]
-shell = "bcftools concat --output {output} --output-type b -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-bcftools-concat-fusions-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/concat-calls/{config.group_name}/{config.group_name}.fusions.0.log"
 
 [rules.environment]

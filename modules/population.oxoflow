@@ -62,7 +62,27 @@ depends_on = ["metadata::validate_metadata"]
 description = "Remove the variant group's samples from the population database (bcftools view --samples ^)"
 when = "config.population_db_activate"
 output = ["results/population_db.cleaned.bcf"]
-shell = "bcftools view --force-samples --samples \"^{config.group_name}\" \"{config.population_db_path}\" -Ob > {output} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=("{config.population_db_path}")
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-clean-db-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+[ -s "{config.population_db_path}" ] || { echo "population database input missing or empty: {config.population_db_path}" >&2; exit 1; }
+out_tmp="$tmpdir/cleaned.bcf"
+TMPDIR="$tmpdir" bcftools view --force-samples --samples "^{config.group_name}" "{config.population_db_path}" -Ob > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/population/clean_population_db.log"
 
 [rules.environment]
@@ -81,7 +101,26 @@ input = [
     "results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf.csi",
 ]
 output = ["results/final-calls/{config.group_name}/{config.group_name}.variants.annotated.bcf"]
-shell = "bcftools concat --output {output} --output-type b -a {input[0]} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-gather-annotated-calls-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/concat.bcf"
+TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/gather-annotated-calls/{config.group_name}/{config.group_name}.variants.log"
 
 [rules.environment]
@@ -97,7 +136,26 @@ description = "Index the db_annotated calls (bcftools index)"
 when = "config.population_db_activate || config.mutational_burden_activate"
 input = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf"]
 output = ["results/calls/{config.annotation_selection}/{config.group_name}/{config.group_name}.variants.0.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-annotated-index-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/db_annotated/{config.group_name}/{config.group_name}.variants.0.log"
 
 [rules.environment]
@@ -111,7 +169,26 @@ description = "Index the cleaned population database (bcftools index)"
 when = "config.population_db_activate"
 input = ["results/population_db.cleaned.bcf"]
 output = ["results/population_db.cleaned.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-index-cleaned-db-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/population_db.cleaned.log"
 
 [rules.environment]
@@ -126,15 +203,30 @@ when = "config.population_db_activate"
 input = ["results/final-calls/{config.group_name}/{config.group_name}.variants.annotated.bcf"]
 output = ["results/population/{config.group_name}.variants.filtered.bcf"]
 shell = """(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-filter-variants-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/filtered.bcf"
 pop_db_alias="{config.population_db_alias}"
 [ -n "$pop_db_alias" ] || pop_db_alias="{config.sample_alias}"
-varlociraptor filter-calls control-fdr --mode local-smart {input} \
+TMPDIR="$tmpdir" varlociraptor filter-calls control-fdr --mode local-smart {input} \
   --events $(echo "{config.population_db_events}" | tr ',' ' ') \
   --fdr "{config.population_db_fdr}" | \
   bcftools view --samples "$pop_db_alias" | \
   bcftools annotate --remove ^INFO/SVLEN,INFO/SVTYPE,INFO/MATEID,INFO/END,INFO/CIPOS,INFO/CIEND,^FORMAT/AF | \
   bcftools reheader -s <(echo "{config.group_name}") | \
-  bcftools view -Ou > {output}
+  bcftools view -Ou > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}"""
 
 log = "logs/population/{config.group_name}.filter.log"
@@ -150,7 +242,26 @@ description = "Index the population-filtered calls (bcftools index)"
 when = "config.population_db_activate"
 input = ["results/population/{config.group_name}.variants.filtered.bcf"]
 output = ["results/population/{config.group_name}.variants.filtered.bcf.csi"]
-shell = "bcftools index -f {input} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-index-filtered-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+idx_tmp="$tmpdir/index.csi"
+TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
+test -s "$idx_tmp"
+mv -f "$idx_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/bcf-index/population/{config.group_name}.variants.filtered.log"
 
 [rules.environment]
@@ -171,7 +282,26 @@ input = [
     "results/population/{config.group_name}.variants.filtered.bcf.csi",
 ]
 output = ["{config.population_db_path}"]
-shell = "bcftools merge -m none {input[0]} {input[2]} -Ob > {output} 2> {log}"
+shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[2]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-db-update-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/merged.bcf"
+TMPDIR="$tmpdir" bcftools merge -m none {input[0]} {input[2]} -Ob > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
+"""
 log = "logs/population/db_export/update_population_db.log"
 
 [rules.environment]

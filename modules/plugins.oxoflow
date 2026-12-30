@@ -31,6 +31,13 @@ output = ["resources/cadd/{config.cadd_build}/{config.cadd_version}/{config.cadd
 target = true
 shell = """
 (set -euo pipefail
+outs=({output})
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-plugins-cadd-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/cadd.tsv.gz"
 case "{config.cadd_variant_type}" in
   snv) cadd_file="whole_genome_SNVs.tsv.gz" ;;
   indels) cadd_file="gnomad.genomes.r4.0.indel.tsv.gz" ;;
@@ -38,7 +45,9 @@ case "{config.cadd_variant_type}" in
 esac
 wget --retry-connrefused --waitretry=10 --tries=10 --continue \
   "https://kircherlab.bihealth.org/download/CADD/{config.cadd_version}/{config.cadd_build}/$cadd_file" \
-  -O - | gzip -d | cut -f1-4,6 | bgzip -l1 -c > {output}
+  -O - | gzip -d | cut -f1-4,6 | bgzip -l1 -c > "$out_tmp"
+test -s "$out_tmp"
+mv -f "$out_tmp" {output}
 test -s {output}) 2> {log}
 """
 log = "logs/cadd/{config.cadd_build}/{config.cadd_version}/{config.cadd_variant_type}.log"

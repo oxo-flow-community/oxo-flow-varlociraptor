@@ -45,10 +45,28 @@ input = [
 ]
 output = ["results/tables/{config.group_name}/{config.group_name}.some_id.variants.fdr-controlled.parquet"]
 shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-table-vembrane-variants-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/table.parquet"
 vembrane table --wide --output-fmt parquet --header \
   "symbol, impact, hgvsp, hgvsc, consequence, clinical significance, max population frequency, exon, revel, chromosome, position, reference allele, alternative allele, protein position, protein alteration (short), canonical, mane_plus_clinical, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, {config.sample_alias}: allele frequency, {config.sample_alias}: allele frequency distribution, {config.sample_alias}: read depth, {config.sample_alias}: observations, id, gene, hgvsg, feature, swissprot, end position" \
   "ANN['SYMBOL'], ANN['IMPACT'], ANN['HGVSp'], ANN['HGVSc'], ANN['Consequence'], ANN['CLIN_SIG'], ANN['MAX_AF'], ANN['EXON'].raw, ANN['REVEL'], CHROM, POS, REF, ALT, ANN['Protein_position'].raw, ANN['Amino_acids'], ANN['CANONICAL'], ANN['MANE_PLUS_CLINICAL'], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['{config.sample_alias}'], FORMAT['AFD']['{config.sample_alias}'], FORMAT['DP']['{config.sample_alias}'], FORMAT['OBS']['{config.sample_alias}'], ID, ANN['Gene'], ANN['HGVSg'], ANN['Feature'], ANN['SWISSPROT'], INFO['END']" \
-  {input[0]} --output {output} 2> {log}
+  {input[0]} --output "$out_tmp"
+test -s "$out_tmp"
+[ "$(head -c 4 "$out_tmp")" = "PAR1" ] || { echo "vembrane table output is not a parquet file (missing PAR1 magic)" >&2; exit 1; }
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
 """
 log = "logs/vembrane-table/{config.group_name}.some_id.variants.parquet.log"
 
@@ -72,10 +90,28 @@ input = [
 ]
 output = ["results/tables/{config.group_name}/{config.group_name}.some_id.fusions.fdr-controlled.parquet"]
 shell = """
+(set -euo pipefail
+outs=({output})
+ins=({input[0]} {input[1]})
+for o in "${outs[@]}"; do
+  for i in "${ins[@]}"; do
+    [ "$o" != "$i" ] || { echo "refusing to overwrite input: $i" >&2; exit 1; }
+  done
+done
+for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
+rm -f {output}
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-table-vembrane-fusions-XXXXXX")
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+out_tmp="$tmpdir/table.parquet"
 vembrane table --wide --output-fmt parquet --header \
   "chromosome, position, reference allele, alternative allele, feature_name, feature_id, exon, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, {config.sample_alias}: allele frequency, {config.sample_alias}: allele frequency distribution, {config.sample_alias}: read depth, mateid, {config.sample_alias}: short ref observations, {config.sample_alias}: short alt observations, {config.sample_alias}: observations, id, end position" \
   "CHROM, POS, REF, ALT, INFO['GENE_NAME'], INFO['GENE_ID'], INFO['EXON_NUMBER'][0], INFO['PROB_ABSENT'], INFO['PROB_ARTIFACT'], INFO['PROB_GERMLINE_HET'], INFO['PROB_GERMLINE_HOM'], INFO['PROB_SOMATIC_NORMAL'], INFO['PROB_SOMATIC_TUMOR_HIGH'], INFO['PROB_SOMATIC_TUMOR_LOW'], INFO['PROB_SOMATIC_TUMOR_MEDIUM'], FORMAT['AF']['{config.sample_alias}'], FORMAT['AFD']['{config.sample_alias}'], FORMAT['DP']['{config.sample_alias}'], INFO['MATEID'][0], FORMAT['SROBS']['{config.sample_alias}'], FORMAT['SAOBS']['{config.sample_alias}'], FORMAT['OBS']['{config.sample_alias}'], ID, INFO['END']" \
-  {input[0]} --output {output} 2> {log}
+  {input[0]} --output "$out_tmp"
+test -s "$out_tmp"
+[ "$(head -c 4 "$out_tmp")" = "PAR1" ] || { echo "vembrane table output is not a parquet file (missing PAR1 magic)" >&2; exit 1; }
+mv -f "$out_tmp" {output}
+test -s {output}) 2> {log}
 """
 log = "logs/vembrane-table/{config.group_name}.some_id.fusions.parquet.log"
 
