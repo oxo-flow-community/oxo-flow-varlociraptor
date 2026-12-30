@@ -532,7 +532,7 @@ Further gates inside the default-path modules: `target_regions`,
   declared `.bai` validation for `apply_bqsr_consensus`), `mktemp` scratch
   isolation with function-form EXIT cleanup (`cleanup() { ...; }` +
   `trap cleanup EXIT`, accepted by v0.35.0 and v0.38.1; v0.35.0's
-  recursive-deletion check rejects only the shell-escaped `'\''` form of a
+  recursive-deletion check rejects the shell-escaped `'\''` form of a
   single-quoted trap inside its conda wrapper, while accepting the raw form),
   and fail-closed output validation/staging;
   `test/check_gated_hardening.py`, `test/test_gated_hardening_contracts.py`
