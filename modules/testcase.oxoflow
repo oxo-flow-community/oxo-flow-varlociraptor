@@ -58,7 +58,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-gather-freebayes-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/concat.bcf"
 TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
 test -s "$out_tmp"
@@ -93,7 +94,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-gather-delly-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/concat.bcf"
 TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
 test -s "$out_tmp"
@@ -140,7 +142,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 mkdir -p $(dirname {output[0]})
 TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \
@@ -182,7 +185,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-testcase-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 mkdir -p $(dirname {output[0]})
 TMPDIR="$tmpdir" varlociraptor call variants --testcase-prefix $(dirname {output[0]}) \
   --testcase-locus {config.testcase_locus} {config.varlociraptor_call_extra} \

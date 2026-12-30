@@ -52,7 +52,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-fastqc-r1-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 fastqc --threads 1 --memory 1024 --outdir "$tmpdir" {input}
 test -s "$tmpdir"/{config.sample_id}_1_fastqc.html
 test -s "$tmpdir"/{config.sample_id}_1_fastqc.zip
@@ -91,7 +92,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-fastqc-r2-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 fastqc --threads 1 --memory 1024 --outdir "$tmpdir" {input}
 test -s "$tmpdir"/{config.sample_id}_2_fastqc.html
 test -s "$tmpdir"/{config.sample_id}_2_fastqc.zip
@@ -131,7 +133,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-samtools-idxstats-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/idxstats.txt"
 TMPDIR="$tmpdir" samtools idxstats {input[0]} > "$out_tmp"
 test -s "$out_tmp"
@@ -162,7 +165,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-samtools-stats-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/stats.txt"
 TMPDIR="$tmpdir" samtools stats {input} > "$out_tmp"
 test -s "$out_tmp"
@@ -200,7 +204,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-multiqc-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 export TMPDIR="$tmpdir"
 multiqc --force --exclude snippy --no-data-dir --outdir "$tmpdir" \
   --filename "{config.group_name}" \
@@ -234,7 +239,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-somalier-find-sites-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/sites.vcf.gz"
 TMPDIR="$tmpdir" somalier find-sites --min-AF 0.45 --min-AN 2000 --AF-field MAF --AN-field MAC --output-vcf "$out_tmp" {input}
 test -s "$out_tmp"
@@ -274,7 +280,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-somalier-extract-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 extract_dir="$tmpdir/extract"
 mkdir -p "$extract_dir"
 TMPDIR="$tmpdir" somalier extract -d "$extract_dir" --sites {input[2]} -f {input[3]} {input[0]}
@@ -311,7 +318,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-somalier-groups-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/groups.txt"
 TMPDIR="$tmpdir" python scripts/somalier_groups.py --samples-from-env --output "$out_tmp" --log {log}
 test -s "$out_tmp"
@@ -364,7 +372,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]} {output[2]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-somalier-relate-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 prefix="$tmpdir/all"
 TMPDIR="$tmpdir" somalier relate --groups {input[2]} --sites {input[1]} -o "$prefix" {input[0]}
 test -s "$prefix.samples.tsv"
@@ -414,7 +423,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-qc-plot-putative-swaps-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 graph_tmp="$tmpdir/graph.html"
 heatmap_tmp="$tmpdir/heatmap.html"
 TMPDIR="$tmpdir" python scripts/plot_putative_sample_swaps.py --pairs {input[0]} --samples-from-env --graph "$graph_tmp" --heatmap "$heatmap_tmp" --log {log}

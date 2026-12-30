@@ -74,7 +74,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-clean-db-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 [ -s "{config.population_db_path}" ] || { echo "population database input missing or empty: {config.population_db_path}" >&2; exit 1; }
 out_tmp="$tmpdir/cleaned.bcf"
 TMPDIR="$tmpdir" bcftools view --force-samples --samples "^{config.group_name}" "{config.population_db_path}" -Ob > "$out_tmp"
@@ -112,7 +113,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-gather-annotated-calls-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/concat.bcf"
 TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
 test -s "$out_tmp"
@@ -146,7 +148,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-annotated-index-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -178,7 +181,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-index-cleaned-db-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -209,7 +213,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-filter-variants-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/filtered.bcf"
 pop_db_alias="{config.population_db_alias}"
 [ -n "$pop_db_alias" ] || pop_db_alias="{config.sample_alias}"
@@ -249,7 +254,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-index-filtered-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -288,7 +294,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-pop-db-update-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/merged.bcf"
 TMPDIR="$tmpdir" bcftools merge -m none {input[0]} {input[2]} -Ob > "$out_tmp"
 test -s "$out_tmp"

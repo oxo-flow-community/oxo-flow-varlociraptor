@@ -56,7 +56,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-table-vembrane-variants-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/table.parquet"
 vembrane table --wide --output-fmt parquet --header \
   "symbol, impact, hgvsp, hgvsc, consequence, clinical significance, max population frequency, exon, revel, chromosome, position, reference allele, alternative allele, protein position, protein alteration (short), canonical, mane_plus_clinical, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, {config.sample_alias}: allele frequency, {config.sample_alias}: allele frequency distribution, {config.sample_alias}: read depth, {config.sample_alias}: observations, id, gene, hgvsg, feature, swissprot, end position" \
@@ -100,7 +101,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-table-vembrane-fusions-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/table.parquet"
 vembrane table --wide --output-fmt parquet --header \
   "chromosome, position, reference allele, alternative allele, feature_name, feature_id, exon, prob: absent, prob: artifact, prob: germline_het, prob: germline_hom, prob: somatic_normal, prob: somatic_tumor_high, prob: somatic_tumor_low, prob: somatic_tumor_medium, {config.sample_alias}: allele frequency, {config.sample_alias}: allele frequency distribution, {config.sample_alias}: read depth, mateid, {config.sample_alias}: short ref observations, {config.sample_alias}: short alt observations, {config.sample_alias}: observations, id, end position" \

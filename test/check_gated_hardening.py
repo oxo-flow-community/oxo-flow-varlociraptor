@@ -226,7 +226,11 @@ def check(root):
                     err("bare `mktemp -d)` scratch outside ${TMPDIR:-/tmp}")
                 if 'mktemp -d "${TMPDIR:-/tmp}/oxo-' not in sh:
                     err("mktemp scratch must use ${TMPDIR:-/tmp}/oxo-<rule>-XXXXXX")
-                if "trap 'rm -rf \"$tmpdir\"' EXIT" not in sh:
+                # Function-trap form is required for oxo-flow v0.35.0's
+                # recursive-deletion safety parser: a single-quoted
+                # `trap 'rm -rf "$tmpdir"' EXIT` is reported as unparseable
+                # at rule launch even though v0.38.1 allows it.
+                if 'cleanup() { rm -rf "$tmpdir"; }' not in sh or "trap cleanup EXIT" not in sh:
                     err("missing EXIT trap cleaning $tmpdir")
             if '${TMPDIR:-/tmp}' not in sh:
                 err("scratch does not honor ${TMPDIR:-/tmp}")

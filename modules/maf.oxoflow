@@ -68,7 +68,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-bcf-to-vcf-variants-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/variants.vcf"
 TMPDIR="$tmpdir" bcftools view -O v -o "$out_tmp" {input}
 test -s "$out_tmp"
@@ -101,7 +102,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-bcf-to-vcf-fusions-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/fusions.vcf"
 TMPDIR="$tmpdir" bcftools view -O v -o "$out_tmp" {input}
 test -s "$out_tmp"
@@ -138,7 +140,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-vcf-to-maf-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/out.maf"
 vcf2maf.pl --inhibit-vep \
   --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,MAX_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \
@@ -189,7 +192,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-maf-vcf-to-maf-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/out.maf"
 vcf2maf.pl --inhibit-vep \
   --retain-ann Amino_acids,CANONICAL,CLIN_SIG,Consequence,Feature,Gene,MAX_AF,HGVSc,HGVSg,HGVSp,IMPACT,MANE_PLUS_CLINICAL,Protein_position,SWISSPROT,SYMBOL,EXON,REVEL \

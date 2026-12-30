@@ -84,7 +84,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-render-scenario-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/scenario.yaml"
 mkdir -p results/scenarios
 python3 scripts/render_scenario.py --group "{config.group_name}" \
@@ -123,7 +124,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-alignment-properties-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/alignment.json"
 TMPDIR="$tmpdir" varlociraptor estimate alignment-properties {input[0]} --bams {input[1]} > "$out_tmp"
 test -s "$out_tmp"
@@ -167,7 +169,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-freebayes-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/observations.bcf"
 TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
 test -s "$out_tmp"
@@ -205,7 +208,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-freebayes-atomized-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/observations.bcf"
 TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --atomic-candidate-variants --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
 test -s "$out_tmp"
@@ -243,7 +247,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-delly-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/observations.bcf"
 TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
 test -s "$out_tmp"
@@ -278,7 +283,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-varlo-call-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/calls.bcf"
 varlociraptor call variants generic \
   --obs "{config.sample_alias}=results/observations/freebayes/{config.group_name}/{config.sample_id}.0.bcf" \
@@ -313,7 +319,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-varlo-call-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/calls.bcf"
 varlociraptor call variants generic \
   --obs "{config.sample_alias}=results/observations/delly/{config.group_name}/{config.sample_id}.0.bcf" \
@@ -346,7 +353,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-sort-calls-freebayes-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 bcftools sort --output "$tmpdir/sorted.bcf" --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
 test -s "$tmpdir/sorted.bcf"
 mv -f "$tmpdir/sorted.bcf" {output}
@@ -378,7 +386,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-sort-calls-delly-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 bcftools sort --output "$tmpdir/sorted.bcf" --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
 test -s "$tmpdir/sorted.bcf"
 mv -f "$tmpdir/sorted.bcf" {output}
@@ -411,7 +420,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-index-freebayes-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -441,7 +451,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-index-delly-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -478,7 +489,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-bcftools-concat-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/concat.bcf"
 TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]} {input[1]}
 test -s "$out_tmp"
@@ -521,7 +533,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-preprocess-arriba-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/observations.bcf"
 TMPDIR="$tmpdir" varlociraptor preprocess variants --candidates {input[2]} --max-depth 200 --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER --alignment-properties {input[5]} {input[0]} --bam {input[3]} --output "$out_tmp"
 test -s "$out_tmp"
@@ -555,7 +568,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-varlo-call-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/calls.bcf"
 varlociraptor call variants --propagate-info-fields GENE_NAME GENE_ID EXON_NUMBER generic \
   --obs "{config.sample_alias}=results/observations/arriba/{config.group_name}/{config.sample_id}.0.bcf" \
@@ -588,7 +602,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-sort-calls-arriba-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 bcftools sort --output "$tmpdir/sorted.bcf" --output-type b --max-mem 8000M --temp-dir "$tmpdir" {input}
 test -s "$tmpdir/sorted.bcf"
 mv -f "$tmpdir/sorted.bcf" {output}
@@ -622,7 +637,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-index-arriba-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -658,7 +674,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-calling-bcftools-concat-fusions-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/concat.bcf"
 TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
 test -s "$out_tmp"

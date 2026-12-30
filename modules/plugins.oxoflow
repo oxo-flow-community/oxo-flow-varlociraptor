@@ -35,7 +35,8 @@ outs=({output})
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-plugins-cadd-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/cadd.tsv.gz"
 case "{config.cadd_variant_type}" in
   snv) cadd_file="whole_genome_SNVs.tsv.gz" ;;

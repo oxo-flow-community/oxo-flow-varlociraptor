@@ -46,7 +46,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-metadata-validate-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/validation.json"
 TMPDIR="$tmpdir" python3 scripts/validate_metadata.py --output "$out_tmp"
 test -s "$out_tmp"

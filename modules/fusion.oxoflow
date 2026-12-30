@@ -72,7 +72,8 @@ for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 mkdir -p resources/star_genome
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-star-index-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 STAR --runThreadN 4 --runMode genomeGenerate \
   --genomeFastaFiles resources/genome.dna.homo_sapiens.GRCh38.111.fasta \
   --sjdbOverhang 100 \
@@ -121,7 +122,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-star-align-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 STAR --runThreadN 12 \
   --genomeDir resources/star_genome \
   --readFilesIn results/merged/{config.sample_id}_R1.fastq.gz results/merged/{config.sample_id}_R2.fastq.gz \
@@ -178,7 +180,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-arriba-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 if ! arriba_help=$(arriba -h 2>&1); then
   echo "arriba -h failed" >&2
   exit 1
@@ -232,7 +235,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-annotate-exons-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/annotated.tsv"
 TMPDIR="$tmpdir" annotate_exon_numbers.sh {input[0]} {input[1]} "$out_tmp"
 test -s "$out_tmp"
@@ -268,7 +272,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-convert-fusions-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/converted.vcf"
 TMPDIR="$tmpdir" convert_fusions_to_vcf.sh {input[0]} {input[2]} "$out_tmp"
 test -s "$out_tmp"
@@ -301,7 +306,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-sort-arriba-calls-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 bcftools sort -m 8000M --output "$tmpdir/sorted.bcf" --output-type b --temp-dir "$tmpdir" {input}
 test -s "$tmpdir/sorted.bcf"
 mv -f "$tmpdir/sorted.bcf" {output}
@@ -336,7 +342,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-bcf-index-arriba-candidates-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.csi"
 TMPDIR="$tmpdir" bcftools index -f -o "$idx_tmp" {input}
 test -s "$idx_tmp"
@@ -372,7 +379,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-fusion-bcftools-concat-candidates-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/concat.bcf"
 TMPDIR="$tmpdir" bcftools concat --output "$out_tmp" --output-type b -a {input[0]}
 test -s "$out_tmp"

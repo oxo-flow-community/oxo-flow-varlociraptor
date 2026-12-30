@@ -63,7 +63,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-assign-primers-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out0_tmp="$tmpdir/assigned.bam"
 out1_tmp="$tmpdir/metric.bam"
 TMPDIR="$tmpdir" fgbio AssignPrimers -i {input[0]} -p {input[1]} -m "$out1_tmp" -o "$out0_tmp"
@@ -105,7 +106,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output[0]} {output[1]}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-filter-primerless-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out0_tmp="$tmpdir/primers.bam"
 out1_tmp="$tmpdir/primerless.bam"
 TMPDIR="$tmpdir" rust-script scripts/filter_primers.rs {input} --primers "$out0_tmp" --primerless "$out1_tmp"
@@ -147,7 +149,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-trim-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/trimmed.bam"
 if [ -z "{config.primers_fa2}" ]; then
   fgbio TrimPrimers -H -i {input[0]} -p {input[1]} -s Coordinate --first-of-pair -o "$out_tmp" &> {log}
@@ -194,7 +197,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-map-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/mapped.bam"
 shortest=$(awk 'NR % 2 == 0 { gsub(/[[:space:]]/, ""); if (m == 0 || length($0) < m) m = length($0) } END { print m + 0 }' {input[0]})
 if [ "$shortest" -le 0 ]; then echo "cannot determine shortest primer length from {input[0]}" >&2; exit 1; fi
@@ -247,7 +251,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-map-paired-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/mapped.bam"
 shortest=$(awk 'NR % 2 == 0 { gsub(/[[:space:]]/, ""); if (m == 0 || length($0) < m) m = length($0) } END { print m + 0 }' {input[0]} {input[1]})
 if [ "$shortest" -le 0 ]; then echo "cannot determine shortest primer length from {input[0]} {input[1]}" >&2; exit 1; fi
@@ -292,7 +297,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-filter-unmapped-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/filtered.bam"
 TMPDIR="$tmpdir" samtools view -b -F 4 {input} > "$out_tmp"
 test -s "$out_tmp"
@@ -325,7 +331,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-filter-unmapped-paired-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/filtered.bam"
 TMPDIR="$tmpdir" samtools view -b -F 12 {input} > "$out_tmp"
 test -s "$out_tmp"
@@ -359,7 +366,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-primer-to-bed-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/out.bed"
 samtools sort -n -T "$tmpdir/sort" {input} | bamToBed -i - > "$out_tmp"
 test -s "$out_tmp"
@@ -393,7 +401,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-primer-to-bed-paired-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/out.bed"
 samtools sort -n -T "$tmpdir/sort" {input} | bamToBed -i - -bedpe > "$out_tmp"
 test -s "$out_tmp"
@@ -427,7 +436,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-build-regions-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/regions.tsv"
 TMPDIR="$tmpdir" python scripts/build_primer_regions.py {input} --output "$out_tmp" --log {log}
 test -s "$out_tmp"
@@ -460,7 +470,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-build-regions-paired-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 out_tmp="$tmpdir/regions.tsv"
 TMPDIR="$tmpdir" python scripts/build_primer_regions.py {input} --output "$out_tmp" --log {log}
 test -s "$out_tmp"
@@ -493,7 +504,8 @@ done
 for o in "${outs[@]}"; do mkdir -p "$(dirname "$o")"; done
 rm -f {output}
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/oxo-primers-bam-index-XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
 idx_tmp="$tmpdir/index.bai"
 TMPDIR="$tmpdir" samtools index {input} "$idx_tmp"
 test -s "$idx_tmp"

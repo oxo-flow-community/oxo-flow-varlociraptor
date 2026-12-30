@@ -96,7 +96,7 @@ CASES = [
     ),
     (
         "modules/qc.oxoflow",
-        "trap 'rm -rf \"$tmpdir\"' EXIT\nout_tmp=\"$tmpdir/sites.vcf.gz\"",
+        "cleanup() { rm -rf \"$tmpdir\"; }\ntrap cleanup EXIT\nout_tmp=\"$tmpdir/sites.vcf.gz\"",
         'out_tmp="$tmpdir/sites.vcf.gz"',
         "EXIT trap cleaning $tmpdir",
         1,
