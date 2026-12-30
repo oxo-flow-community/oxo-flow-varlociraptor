@@ -656,10 +656,15 @@ PY
 echo "  clean-tree plan: 89/89 run, no optional/missing skips, runnable"
 
 echo "==> static contracts and executed tests"
+python3 -I test/check_gated_hardening.py
+python3 -I test/test_gated_hardening_contracts.py
 python3 -I test/check_audit_contracts.py
 python3 -I test/test_audit_contracts.py
 python3 -I test/test_audit_fixes.py
 python3 -I test/test_population_annotation.py
+
+echo "==> gated/secondary rendered-shell hardening (executed with stubs)"
+python3 -I test/test_gated_shells.py
 
 echo "==> sample/group parameterization"
 OXO="$OXO" python3 -I test/test_sample_parameterization.py
