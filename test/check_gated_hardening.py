@@ -226,10 +226,15 @@ def check(root):
                     err("bare `mktemp -d)` scratch outside ${TMPDIR:-/tmp}")
                 if 'mktemp -d "${TMPDIR:-/tmp}/oxo-' not in sh:
                     err("mktemp scratch must use ${TMPDIR:-/tmp}/oxo-<rule>-XXXXXX")
-                # Function-trap form is required for oxo-flow v0.35.0's
-                # recursive-deletion safety parser: a single-quoted
-                # `trap 'rm -rf "$tmpdir"' EXIT` is reported as unparseable
-                # at rule launch even though v0.38.1 allows it.
+                # Function-form cleanup trap is used consistently across all
+                # scoped shells. oxo-flow v0.35.0 accepts the raw single-quoted
+                # `trap 'rm -rf "$tmpdir"' EXIT` form (see its security tests),
+                # but its validator checks the conda-wrapped command, where
+                # shell escaping turns that trap into `'\''...'\''` and makes
+                # the recursive-deletion parser fail closed ("unparseable
+                # recursive deletion"). oxo-flow v0.38.1 validates the
+                # unwrapped user command (#1603) and accepts both forms; the
+                # function form passes both engines.
                 if 'cleanup() { rm -rf "$tmpdir"; }' not in sh or "trap cleanup EXIT" not in sh:
                     err("missing EXIT trap cleaning $tmpdir")
             if '${TMPDIR:-/tmp}' not in sh:

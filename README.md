@@ -530,7 +530,11 @@ Further gates inside the default-path modules: `target_regions`,
   `set -euo pipefail`, rule-scoped stale-output clearing (including guarded
   directory clears for the STAR index and varlociraptor testcase outputs and
   declared `.bai` validation for `apply_bqsr_consensus`), `mktemp` scratch
-  isolation with cleanup, and fail-closed output validation/staging;
+  isolation with function-form EXIT cleanup (`cleanup() { ...; }` +
+  `trap cleanup EXIT`, accepted by v0.35.0 and v0.38.1; v0.35.0's
+  recursive-deletion check rejects only the shell-escaped `'\''` form of a
+  single-quoted trap inside its conda wrapper, while accepting the raw form),
+  and fail-closed output validation/staging;
   `test/check_gated_hardening.py`, `test/test_gated_hardening_contracts.py`
   and `test/test_gated_shells.py` guard and execute that contract.
 
